@@ -1,1 +1,176 @@
-"""auth_service — реализация на следующем шаге."""
+"""auth_service — gRPC-обёртка над Keycloak.
+
+Порт Go-версии (gocloak): все токены живут в Keycloak, этот сервис только
+переводит gRPC-вызовы в REST-вызовы Keycloak Admin/OpenID API.
+
+Методы AuthService (proto/auth/auth.proto):
+  Login          — логин пользователя -> access/refresh токены
+  RegisterUser   — создать пользователя (через service account) + пароль
+  ValidateToken  — introspect токена + извлечение роли
+  RefreshToken   — обмен refresh-токена на новую пару
+
+Переменные окружения:
+  PORT                    — порт gRPC (по умолчанию 8081)
+  KEYCLOAK_URL            — http://keycloak:8080
+  KEYCLOAK_REALM          — master
+  KEYCLOAK_CLIENT_ID      — my_app
+  KEYCLOAK_CLIENT_SECRET  — секрет клиента (см. scripts/keycloak-setup.sh)
+  GEN_PATH                — путь к сгенерированному pb2-коду
+"""
+
+import logging
+import os
+import sys
+from concurrent import futures
+
+import grpc
+from grpc_reflection.v1alpha import reflection
+from keycloak import KeycloakAdmin, KeycloakOpenID
+from keycloak.exceptions import KeycloakAuthenticationError, KeycloakError
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen")))
+
+from proto.auth import auth_pb2, auth_pb2_grpc
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='{"ts": "%(asctime)s", "level": "%(levelname)s", "logger": "%(name)s", "msg": "%(message)s"}',
+)
+logger = logging.getLogger("auth.service")
+
+PORT = int(os.getenv("PORT", "8081"))
+KEYCLOAK_URL = os.getenv("KEYCLOAK_URL", "http://keycloak:8080")
+KEYCLOAK_REALM = os.getenv("KEYCLOAK_REALM", "master")
+KEYCLOAK_CLIENT_ID = os.getenv("KEYCLOAK_CLIENT_ID", "my_app")
+KEYCLOAK_CLIENT_SECRET = os.getenv("KEYCLOAK_CLIENT_SECRET", "")
+
+if not KEYCLOAK_CLIENT_SECRET:
+    logger.warning("KEYCLOAK_CLIENT_SECRET не задан — RegisterUser/ValidateToken не будут работать")
+
+# OpenID-клиент: логин, refresh, introspect, userinfo (как gocloak в Go-версии)
+openid = KeycloakOpenID(
+    server_url=KEYCLOAK_URL,
+    client_id=KEYCLOAK_CLIENT_ID,
+    realm_name=KEYCLOAK_REALM,
+    client_secret_key=KEYCLOAK_CLIENT_SECRET,
+)
+
+
+def _admin() -> KeycloakAdmin:
+    """Keycloak Admin через service account клиента (как LoginClient в Go)."""
+    return KeycloakAdmin(
+        server_url=KEYCLOAK_URL,
+        realm_name=KEYCLOAK_REALM,
+        user_realm_name="master",  # service account живёт в master
+        client_id=KEYCLOAK_CLIENT_ID,
+        client_secret_key=KEYCLOAK_CLIENT_SECRET,
+    )
+
+
+def _abort(context, code, msg):
+    logger.error("%s: %s", code, msg)
+    context.abort(code, msg)
+
+
+class AuthService(auth_pb2_grpc.AuthServiceServicer):
+
+    def Login(self, request, context):
+        try:
+            token = openid.token(request.username, request.password)
+        except KeycloakAuthenticationError:
+            return _abort(context, grpc.StatusCode.UNAUTHENTICATED, "неверный логин или пароль")
+        except KeycloakError as e:
+            return _abort(context, grpc.StatusCode.UNAVAILABLE, f"Keycloak недоступен: {e}")
+        logger.info("login ok: %s", request.username)
+        return auth_pb2.TokenResponse(
+            accessToken=token["access_token"],
+            refreshToken=token.get("refresh_token", ""),
+            expiresIn=int(token.get("expires_in", 0)),
+        )
+
+    def RegisterUser(self, request, context):
+        if not request.username or not request.password:
+            return _abort(context, grpc.StatusCode.INVALID_ARGUMENT,
+                          "username и password обязательны")
+        try:
+            admin = _admin()
+            user_id = admin.create_user({
+                "username": request.username,
+                "email": request.email,
+                "enabled": True,
+            })
+            admin.set_user_password(user_id, request.password, temporary=False)
+        except KeycloakError as e:
+            if "exists" in str(e).lower() or "409" in str(e):
+                return _abort(context, grpc.StatusCode.ALREADY_EXISTS,
+                              f"пользователь '{request.username}' уже существует")
+            return _abort(context, grpc.StatusCode.UNAVAILABLE, f"ошибка Keycloak: {e}")
+        logger.info("пользователь создан: %s (%s)", request.username, user_id)
+        # как в Go-версии: после регистрации сразу логинимся и отдаём токены
+        try:
+            token = openid.token(request.username, request.password)
+        except KeycloakError as e:
+            return _abort(context, grpc.StatusCode.INTERNAL, f"пользователь создан, но вход не удался: {e}")
+        return auth_pb2.TokenResponse(
+            accessToken=token["access_token"],
+            refreshToken=token.get("refresh_token", ""),
+            expiresIn=int(token.get("expires_in", 0)),
+        )
+
+    def ValidateToken(self, request, context):
+        try:
+            info = openid.introspect(request.accessToken)
+        except KeycloakError as e:
+            return _abort(context, grpc.StatusCode.UNAVAILABLE, f"Keycloak недоступен: {e}")
+        if not info.get("active"):
+            logger.info("токен неактивен")
+            return auth_pb2.RoleResponse(role="guest", authorized=False)
+        # роль берём из realm-ролей пользователя; без ролей — "registered"
+        role = "registered"
+        try:
+            userinfo = openid.userinfo(request.accessToken)
+            roles = (userinfo.get("realm_access") or {}).get("roles") or []
+            if roles:
+                role = roles[0]
+        except KeycloakError:
+            pass  # userinfo не обязателен: active=true уже достаточно
+        logger.info("токен валиден, роль: %s", role)
+        return auth_pb2.RoleResponse(role=role, authorized=True)
+
+    def RefreshToken(self, request, context):
+        if not request.refreshToken:
+            return _abort(context, grpc.StatusCode.INVALID_ARGUMENT, "refreshToken обязателен")
+        try:
+            token = openid.refresh_token(request.refreshToken)
+        except KeycloakAuthenticationError:
+            return _abort(context, grpc.StatusCode.UNAUTHENTICATED, "refresh-токен недействителен")
+        except KeycloakError as e:
+            return _abort(context, grpc.StatusCode.UNAVAILABLE, f"Keycloak недоступен: {e}")
+        logger.info("refresh ok")
+        return auth_pb2.TokenResponse(
+            accessToken=token["access_token"],
+            refreshToken=token.get("refresh_token", ""),
+            expiresIn=int(token.get("expires_in", 0)),
+        )
+
+
+def serve() -> None:
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
+    auth_pb2_grpc.add_AuthServiceServicer_to_server(AuthService(), server)
+    reflection.enable_server_reflection(
+        (
+            auth_pb2.DESCRIPTOR.services_by_name["AuthService"].full_name,
+            reflection.SERVICE_NAME,
+        ),
+        server,
+    )
+    server.add_insecure_port(f"[::]:{PORT}")  # mTLS добавим на этапе сертификатов
+    logger.info("auth-service: gRPC на :%d, Keycloak: %s (realm %s)",
+                PORT, KEYCLOAK_URL, KEYCLOAK_REALM)
+    server.start()
+    server.wait_for_termination()
+
+
+if __name__ == "__main__":
+    serve()

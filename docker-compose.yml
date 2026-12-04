@@ -197,11 +197,10 @@ services:
       context: .
       dockerfile: ./services/api_gateway/Dockerfile
     depends_on:
-      repair-service:
+      central-server:
         condition: service_healthy
     environment:
-      REPAIR_SERVICE_URL: repair-service:50054
-      ENABLE_DOCS: "true"
+      REPAIR_SERVICE_URL: central-server:50051
     expose:
       - "8000"
     restart: unless-stopped
@@ -219,6 +218,100 @@ services:
       retries: 30
     networks:
       - frontend-net
+      - app-net
+    
+  auth-service:
+    build:
+      context: .
+      dockerfile: ./services/auth_service/Dockerfile
+    depends_on:
+      keycloak:
+        condition: service_started
+    environment:
+      PORT: "8081"
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: master
+      KEYCLOAK_CLIENT_ID: my_app
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:?Добавьте KEYCLOAK_CLIENT_SECRET в .env}
+    expose:
+      - "8081"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 8081), 2); s.close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - app-net
+
+  central-server:
+    build:
+      context: .
+      dockerfile: ./services/central_server/Dockerfile
+    depends_on:
+      user-service:
+        condition: service_healthy
+      repair-service:
+        condition: service_healthy
+    environment:
+      PORT: "50051"
+      METRICS_PORT: "8010"
+      USER_SERVICE_URL: user-service:50053
+      REPAIR_SERVICE_URL: repair-service:50054
+      RATE_LIMIT_RPS: "5"     # защита от DDoS: 5 запросов/сек
+      RATE_LIMIT_BURST: "5"
+    expose:
+      - "50051"
+      - "8010"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 50051), 2); s.close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - app-net
+
+  user-service:
+    build:
+      context: .
+      dockerfile: ./services/user_service/Dockerfile
+    depends_on:
+      auth-service:
+        condition: service_healthy
+    environment:
+      PORT: "50053"
+      AUTH_SERVICE_URL: auth-service:8081
+    expose:
+      - "50053"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 50053), 2); s.close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
       - app-net
 
   postgres-ha-master:
