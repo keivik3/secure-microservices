@@ -48,7 +48,9 @@ done
 pass "13/13 targets доступны"
 
 echo "=== 3. Собственные метрики ==="
-compose exec -T api-gateway python -c '
+attempt=1
+while [ "$attempt" -le 15 ]; do
+    if compose exec -T api-gateway python -c '
 import json
 import urllib.parse
 import urllib.request
@@ -65,7 +67,13 @@ for metric in sorted(metrics):
     if not result:
         raise SystemExit(f"нет серии {metric}")
     print(metric)
-' || fail "собственные метрики не найдены"
+'; then
+        break
+    fi
+    [ "$attempt" -lt 15 ] || fail "собственные метрики не найдены"
+    sleep 2
+    attempt=$((attempt + 1))
+done
 pass "метрики API Gateway, Central, Repair и Notification Service собираются"
 
 echo "=== 4. Grafana provisioning ==="
