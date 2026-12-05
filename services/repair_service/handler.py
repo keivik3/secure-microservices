@@ -6,8 +6,11 @@ Enum-значения в БД храним строками ('RAIL', 'CRITICAL',
 """
 
 import logging
+import time
+from functools import wraps
 
 import grpc
+from prometheus_client import Counter, Histogram
 
 import cache
 import db
@@ -28,6 +31,30 @@ ALLOWED_TRANSITIONS = {
 }
 
 MAX_PAGE_SIZE = 100
+
+GRPC_REQUESTS = Counter(
+    "repair_grpc_requests_total",
+    "gRPC requests handled by Repair Service.",
+    ("method", "status"),
+)
+GRPC_DURATION = Histogram(
+    "repair_grpc_request_duration_seconds",
+    "Repair Service gRPC request duration in seconds.",
+    ("method",),
+)
+
+
+def observe_grpc(method):
+    @wraps(method)
+    def wrapped(self, request, context):
+        started = time.perf_counter()
+        try:
+            return method(self, request, context)
+        finally:
+            status = context.code() or grpc.StatusCode.OK
+            GRPC_REQUESTS.labels(method.__name__, status.name).inc()
+            GRPC_DURATION.labels(method.__name__).observe(time.perf_counter() - started)
+    return wrapped
 
 
 def _ticket_to_proto(t: dict) -> repair_pb2.RepairTicket:
@@ -57,6 +84,7 @@ def _enum_name(enum_type, value) -> str:
 
 class RepairService(repair_pb2_grpc.RepairServiceServicer):
 
+    @observe_grpc
     def CreateTicket(self, request, context):
         if not request.track_section.strip():
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "track_section обязателен")
@@ -81,6 +109,7 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
         events.publish("repair.created", ticket)
         return repair_pb2.TicketResponse(ticket=_ticket_to_proto(ticket))
 
+    @observe_grpc
     def GetTicket(self, request, context):
         # cache-aside: сначала Redis, при промахе — PostgreSQL
         ticket = cache.get_ticket(request.id)
@@ -92,6 +121,7 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
             cache.set_ticket(ticket)
         return repair_pb2.TicketResponse(ticket=_ticket_to_proto(ticket))
 
+    @observe_grpc
     def ListTickets(self, request, context):
         page = max(request.page, 1)
         page_size = request.page_size if request.page_size > 0 else 20
@@ -109,6 +139,7 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
             total=total,
         )
 
+    @observe_grpc
     def UpdateTicketStatus(self, request, context):
         if request.status in (repair_pb2.STATUS_UNSPECIFIED, repair_pb2.NEW):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT,
@@ -132,6 +163,7 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
         events.publish("repair.status_changed", ticket)
         return repair_pb2.TicketResponse(ticket=_ticket_to_proto(ticket))
 
+    @observe_grpc
     def AssignTicket(self, request, context):
         if not request.crew.strip():
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "укажите бригаду (crew)")
@@ -153,6 +185,7 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
         events.publish("repair.assigned", ticket)
         return repair_pb2.TicketResponse(ticket=_ticket_to_proto(ticket))
 
+    @observe_grpc
     def DeleteTicket(self, request, context):
         ticket = db.delete_ticket(request.id)
         if ticket is None:

@@ -11,6 +11,7 @@
 
 Переменные окружения:
   PORT                    — порт gRPC (по умолчанию 8081)
+  METRICS_PORT            — порт метрик Prometheus (по умолчанию 8012)
   KEYCLOAK_URL            — http://keycloak:8080
   KEYCLOAK_REALM          — master
   KEYCLOAK_CLIENT_ID      — my_app
@@ -21,12 +22,14 @@
 import logging
 import os
 import sys
+import time
 from concurrent import futures
 
 import grpc
 from grpc_reflection.v1alpha import reflection
 from keycloak import KeycloakAdmin, KeycloakOpenID
 from keycloak.exceptions import KeycloakAuthenticationError, KeycloakError
+from prometheus_client import Counter, Histogram, start_http_server
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen")))
@@ -40,10 +43,53 @@ logging.basicConfig(
 logger = logging.getLogger("auth.service")
 
 PORT = int(os.getenv("PORT", "8081"))
+METRICS_PORT = int(os.getenv("METRICS_PORT", "8012"))
 KEYCLOAK_URL = os.getenv("KEYCLOAK_URL", "http://keycloak:8080")
 KEYCLOAK_REALM = os.getenv("KEYCLOAK_REALM", "master")
 KEYCLOAK_CLIENT_ID = os.getenv("KEYCLOAK_CLIENT_ID", "my_app")
 KEYCLOAK_CLIENT_SECRET = os.getenv("KEYCLOAK_CLIENT_SECRET", "")
+
+REQUESTS = Counter(
+    "auth_grpc_requests_total",
+    "gRPC requests handled by Auth Service.",
+    ("method", "status"),
+)
+DURATION = Histogram(
+    "auth_grpc_request_duration_seconds",
+    "Auth Service gRPC request duration in seconds.",
+    ("method",),
+)
+
+
+class MetricsInterceptor(grpc.ServerInterceptor):
+    def intercept_service(self, continuation, handler_call_details):
+        handler = continuation(handler_call_details)
+        if handler is None or handler.unary_unary is None:
+            return handler
+
+        method = handler_call_details.method.rsplit("/", 1)[-1]
+
+        def unary_unary(request, context):
+            started = time.perf_counter()
+            status = grpc.StatusCode.OK
+            try:
+                return handler.unary_unary(request, context)
+            except grpc.RpcError as error:
+                status = error.code()
+                raise
+            except Exception:
+                status = grpc.StatusCode.INTERNAL
+                raise
+            finally:
+                status = context.code() or status
+                REQUESTS.labels(method, status.name).inc()
+                DURATION.labels(method).observe(time.perf_counter() - started)
+
+        return grpc.unary_unary_rpc_method_handler(
+            unary_unary,
+            request_deserializer=handler.request_deserializer,
+            response_serializer=handler.response_serializer,
+        )
 
 if not KEYCLOAK_CLIENT_SECRET:
     logger.warning("KEYCLOAK_CLIENT_SECRET не задан — RegisterUser/ValidateToken не будут работать")
@@ -156,7 +202,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
 
 def serve() -> None:
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
+    server = grpc.server(
+        futures.ThreadPoolExecutor(max_workers=10),
+        interceptors=(MetricsInterceptor(),),
+    )
     auth_pb2_grpc.add_AuthServiceServicer_to_server(AuthService(), server)
     reflection.enable_server_reflection(
         (
@@ -168,6 +217,8 @@ def serve() -> None:
     server.add_insecure_port(f"[::]:{PORT}")  # mTLS добавим на этапе сертификатов
     logger.info("auth-service: gRPC на :%d, Keycloak: %s (realm %s)",
                 PORT, KEYCLOAK_URL, KEYCLOAK_REALM)
+    start_http_server(METRICS_PORT)
+    logger.info("метрики Prometheus на :%d/metrics", METRICS_PORT)
     server.start()
     server.wait_for_termination()
 

@@ -12,6 +12,7 @@ gRPC вернёт UNIMPLEMENTED, и это осознанное решение.
 
 Переменные окружения:
   PORT             — порт gRPC (по умолчанию 50053)
+  METRICS_PORT     — порт метрик Prometheus (по умолчанию 8013)
   AUTH_SERVICE_URL — адрес auth-service (по умолчанию auth-service:8081)
   GEN_PATH         — путь к сгенерированному pb2-коду
 """
@@ -19,10 +20,12 @@ gRPC вернёт UNIMPLEMENTED, и это осознанное решение.
 import logging
 import os
 import sys
+import time
 from concurrent import futures
 
 import grpc
 from grpc_reflection.v1alpha import reflection
+from prometheus_client import Counter, Histogram, start_http_server
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen")))
@@ -38,7 +41,50 @@ logging.basicConfig(
 logger = logging.getLogger("user.service")
 
 PORT = int(os.getenv("PORT", "50053"))
+METRICS_PORT = int(os.getenv("METRICS_PORT", "8013"))
 AUTH_SERVICE_URL = os.getenv("AUTH_SERVICE_URL", "auth-service:8081")
+
+REQUESTS = Counter(
+    "user_grpc_requests_total",
+    "gRPC requests handled by User Service.",
+    ("method", "status"),
+)
+DURATION = Histogram(
+    "user_grpc_request_duration_seconds",
+    "User Service gRPC request duration in seconds.",
+    ("method",),
+)
+
+
+class MetricsInterceptor(grpc.ServerInterceptor):
+    def intercept_service(self, continuation, handler_call_details):
+        handler = continuation(handler_call_details)
+        if handler is None or handler.unary_unary is None:
+            return handler
+
+        method = handler_call_details.method.rsplit("/", 1)[-1]
+
+        def unary_unary(request, context):
+            started = time.perf_counter()
+            status = grpc.StatusCode.OK
+            try:
+                return handler.unary_unary(request, context)
+            except grpc.RpcError as error:
+                status = error.code()
+                raise
+            except Exception:
+                status = grpc.StatusCode.INTERNAL
+                raise
+            finally:
+                status = context.code() or status
+                REQUESTS.labels(method, status.name).inc()
+                DURATION.labels(method).observe(time.perf_counter() - started)
+
+        return grpc.unary_unary_rpc_method_handler(
+            unary_unary,
+            request_deserializer=handler.request_deserializer,
+            response_serializer=handler.response_serializer,
+        )
 
 
 class UserService(user_pb2_grpc.UserServiceServicer):
@@ -103,7 +149,10 @@ def serve() -> None:
     channel = grpc.insecure_channel(AUTH_SERVICE_URL)  # mTLS — на этапе сертификатов
     auth_client = auth_pbg.AuthServiceStub(channel)
 
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
+    server = grpc.server(
+        futures.ThreadPoolExecutor(max_workers=10),
+        interceptors=(MetricsInterceptor(),),
+    )
     user_pb2_grpc.add_UserServiceServicer_to_server(UserService(auth_client), server)
     reflection.enable_server_reflection(
         (
@@ -114,6 +163,8 @@ def serve() -> None:
     )
     server.add_insecure_port(f"[::]:{PORT}")
     logger.info("user-service: gRPC на :%d, auth-service: %s", PORT, AUTH_SERVICE_URL)
+    start_http_server(METRICS_PORT)
+    logger.info("метрики Prometheus на :%d/metrics", METRICS_PORT)
     server.start()
     server.wait_for_termination()
 

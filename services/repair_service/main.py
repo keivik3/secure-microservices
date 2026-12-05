@@ -12,6 +12,7 @@ import sys
 from concurrent import futures
 
 import grpc
+from prometheus_client import start_http_server
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen")))
@@ -30,6 +31,7 @@ logging.basicConfig(
 logger = logging.getLogger("repair.main")
 
 PORT = int(os.getenv("PORT", "50054"))
+METRICS_PORT = int(os.getenv("METRICS_PORT", "8010"))
 ENABLE_GRPC_REFLECTION = os.getenv("ENABLE_GRPC_REFLECTION", "false").lower() == "true"
 
 
@@ -38,6 +40,8 @@ def serve() -> None:
     db.init_db()
     cache.init_cache()
     events.init_events()
+    start_http_server(METRICS_PORT)
+    logger.info("repair-service: Prometheus metrics on :%d", METRICS_PORT)
 
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
     repair_pb2_grpc.add_RepairServiceServicer_to_server(RepairService(), server)

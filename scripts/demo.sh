@@ -73,7 +73,7 @@ wait_frontend() {
     return 1
 }
 
-echo "=== 1/7. Сборка и запуск ==="
+echo "=== 1/8. Сборка и запуск ==="
 sync_existing_postgres_password
 if [ "${SKIP_BUILD:-0}" = "1" ]; then
     compose up -d
@@ -85,26 +85,30 @@ wait_api_gateway
 wait_frontend
 compose ps
 
-echo "=== 2/7. Продуктовый сценарий и SQL-схема ==="
+echo "=== 2/8. Продуктовый сценарий и SQL-схема ==="
 sh scripts/demo_product.sh
 
-echo "=== 3/7. Сетевая сегментация ==="
+echo "=== 3/8. Технический мониторинг ==="
+sh scripts/demo_monitoring.sh
+
+echo "=== 4/8. Сетевая сегментация ==="
 sh scripts/check_network.sh
 
-echo "=== 4/7. Ошибка при запрете необходимой связи ==="
+echo "=== 5/8. Ошибка при запрете необходимой связи ==="
 sh scripts/demo_network_failure.sh
 
-echo "=== 5/7. Бэкап и восстановление ==="
+echo "=== 6/8. Бэкап и восстановление ==="
 sh scripts/demo_backup_restore.sh
 
-echo "=== 6/7. Failover PostgreSQL и RabbitMQ ==="
+echo "=== 7/8. Failover PostgreSQL и RabbitMQ ==="
 sh scripts/demo_ha.sh
 
-echo "=== 7/7. Итог ==="
+echo "=== 8/8. Итог ==="
 echo "[PASS] отдельный frontend доступен на http://127.0.0.1:8000/"
 echo "[PASS] REST API Gateway, gRPC и продуктовый CRUD"
 echo "[PASS] SQL-файл и применённая схема PostgreSQL"
 echo "[PASS] PostgreSQL, Redis и RabbitMQ"
+echo "[PASS] Prometheus, Grafana, экспортёры и два дашборда"
 echo "[PASS] разрешённые, запрещённые связи и контролируемый сетевой отказ"
 echo "[PASS] backup/restore во временную БД"
 echo "[PASS] PostgreSQL master -> standby и RabbitMQ leader -> standby"

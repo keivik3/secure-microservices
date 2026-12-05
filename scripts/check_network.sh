@@ -47,7 +47,7 @@ check deny frontend              postgres   5432 "frontend НЕ в data-net — 
 check deny api-gateway           postgres   5432 "gateway НЕ в data-net — БД недоступна"
 check deny api-gateway           rabbitmq   5672 "gateway НЕ в data-net — брокер недоступен"
 check deny notification-service  keycloak   8080 "notification-service НЕ в app-net — Keycloak недоступен"
-check deny notification-service  prometheus 9090 "notification-service НЕ в app-net — метрики недоступны"
+check ok   prometheus            notification-service 8011 "Prometheus забирает метрики по monitoring-net"
 check deny postgres              keycloak   8080 "БД НЕ в app-net — Keycloak недоступен"
 
 echo

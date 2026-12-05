@@ -4,3 +4,4 @@ protobuf==7.36.2
 psycopg2-binary==2.9.13
 redis==6.4.0
 pika==1.4.4
+prometheus-client==0.22.1
