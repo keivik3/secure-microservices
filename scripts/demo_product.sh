@@ -6,7 +6,11 @@ GRPCURL_IMAGE="${GRPCURL_IMAGE:-docker.io/fullstorydev/grpcurl:latest}"
 ticket_id=""
 
 . scripts/lib/runtime.sh
+set -a
+. ./.env
+set +a
 APP_NETWORK="${APP_NETWORK:-${COMPOSE_PROJECT_NAME}_app-net}"
+gateway_token=""
 
 grpc() {
     container run --rm --network "$APP_NETWORK" "$GRPCURL_IMAGE" \
@@ -17,9 +21,11 @@ gateway() {
     compose exec -T api-gateway python -c '
 import sys
 import urllib.request
-response = urllib.request.urlopen("http://127.0.0.1:8000" + sys.argv[1], timeout=7)
+request = urllib.request.Request("http://127.0.0.1:8000" + sys.argv[1])
+request.add_header("Authorization", "Bearer " + sys.argv[2])
+response = urllib.request.urlopen(request, timeout=7)
 print(f"{response.status}|{response.read().decode()}")
-' "$1"
+' "$1" "$gateway_token"
 }
 
 cleanup() {
@@ -106,6 +112,15 @@ printf '%s\n' "$logs" | grep "заявка №$ticket_id" | tail -n 4
 pass "RabbitMQ доставил событие consumer-сервису"
 
 echo "=== 8. REST API Gateway ==="
+gateway_token="$(printf '%s' "$KEYCLOAK_ADMIN_PASSWORD" | compose exec -T api-gateway python -c '
+import json, sys, urllib.request
+request = urllib.request.Request(
+    "http://127.0.0.1:8000/api/auth/login",
+    data=json.dumps({"username": "admin", "password": sys.stdin.read()}).encode(),
+    headers={"Content-Type": "application/json"},
+)
+print(json.load(urllib.request.urlopen(request, timeout=10))["access_token"])
+')"
 gateway_ticket="$(gateway "/api/tickets/$ticket_id")"
 printf '%s\n' "$gateway_ticket"
 printf '%s\n' "$gateway_ticket" | grep -q "^200|.*\"id\":\"$ticket_id\"" || \

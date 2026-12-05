@@ -6,7 +6,7 @@
 
 ```
 Браузер
-   │  HTTP :8000
+   │  HTTPS :8443
    ▼
 WAF (ModSecurity + OWASP CRS)
    │  проверка rate limit, SQLi и XSS
@@ -61,10 +61,11 @@ sh scripts/demo.sh podman
 Проверяются REST API Gateway, валидация ввода, CRUD, SQL-схема, Redis,
 RabbitMQ, сети, backup/restore и failover.
 
-После запуска <http://127.0.0.1:8000/> открывает веб-интерфейс. В нём можно
+После запуска <https://localhost:8443/> открывает веб-интерфейс. Для доверия
+локальному CA импортируйте `.tls/ca.crt` в браузер. В интерфейсе можно
 создать заявку, назначить бригаду, изменить статус, отфильтровать и удалить
-заявку. Swagger UI доступен по адресу <http://127.0.0.1:8000/docs>.
-Если порт `8000` занят, остановите стенд другого движка: `podman compose down` или
+заявку в пределах своей роли. Swagger UI: <https://localhost:8443/docs>.
+Если порт `8443` занят, остановите стенд другого движка: `podman compose down` или
 `docker compose down`.
 
 ## Технический мониторинг
@@ -114,6 +115,56 @@ CONTAINER_ENGINE=podman sh scripts/demo_waf.sh
 
 Скрипт доказывает, что безопасный запрос проходит, а каждое из трёх правил блокирует
 соответствующий запрос.
+
+## RBAC
+
+Keycloak хранит пользователей и namespaced-роли `rail-viewer`, `rail-operator`, `rail-admin`.
+Наружу API возвращает краткие имена:
+
+- `viewer` — чтение заявок;
+- `operator` — чтение, создание, назначение бригады и смена статуса;
+- `admin` — все права `operator`, удаление заявок и назначение ролей.
+
+Саморегистрация всегда выдаёт `viewer`; повысить роль может только `admin`. После смены
+роли пользователю нужно войти заново, чтобы получить токен с новой ролью.
+`scripts/keycloak-setup.sh` для учебного стенда выдаёт service account техническую роль
+`manage-realm`, необходимую для назначения realm-ролей. В production её следует заменить
+точечными fine-grained permissions на управление только ролями `rail-*`.
+
+```sh
+CONTAINER_ENGINE=podman sh scripts/keycloak-setup.sh
+CONTAINER_ENGINE=podman sh scripts/demo_rbac.sh
+```
+
+## ACL
+
+WAF блокирует source IP из `infrastructure/waf/acl.conf`. Заголовки `X-Forwarded-For`
+не используются для решения ACL, поэтому клиент не может обойти запрет подменой заголовка.
+
+```sh
+CONTAINER_ENGINE=podman sh scripts/demo_acl.sh
+```
+
+## TLS и ротация сертификатов
+
+`scripts/init_tls.sh` создаёт локальный CA, server certificate с SAN `localhost`/`127.0.0.1` и CRL
+в игнорируемом каталоге `.tls`. Снаружи публикуется только HTTPS-порт `8443`.
+
+```sh
+sh scripts/init_tls.sh
+CONTAINER_ENGINE=podman sh scripts/demo_tls.sh
+```
+
+Отзыв и замена для локального стенда выполняются одной командой:
+
+```sh
+CONTAINER_ENGINE=podman sh scripts/rotate_tls.sh
+```
+
+Скрипт отзывает текущий сертификат в CRL с причиной `superseded`, сохраняет его в `.tls/archive`,
+выпускает новую пару key/certificate, перезапускает WAF и ждёт готовности HTTPS. В production эти
+шаги должен выполнять корпоративный CA: новый сертификат раскатывается до отзыва старого, а CRL/OCSP
+обновляются у всех клиентов.
 
 Без сборки:
 

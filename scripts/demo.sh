@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 CONTAINER_ENGINE="${1:-${CONTAINER_ENGINE:-docker}}"
 export CONTAINER_ENGINE
 sh scripts/init_env.sh
+sh scripts/init_tls.sh
 . scripts/lib/runtime.sh
 set -a
 . ./.env
@@ -76,7 +77,7 @@ wait_frontend() {
 wait_waf() {
     attempt=1
     while [ "$attempt" -le 60 ]; do
-        if curl -fsS http://127.0.0.1:8000/ >/dev/null 2>&1; then
+        if curl --cacert .tls/ca.crt -fsS https://localhost:8443/ >/dev/null 2>&1; then
             return 0
         fi
         sleep 1
@@ -87,7 +88,7 @@ wait_waf() {
     return 1
 }
 
-echo "=== 1/9. Сборка и запуск ==="
+echo "=== 1/12. Сборка и запуск ==="
 sync_existing_postgres_password
 if [ "${SKIP_BUILD:-0}" = "1" ]; then
     compose up -d
@@ -98,36 +99,47 @@ wait_repair_service
 wait_api_gateway
 wait_frontend
 wait_waf
+sh scripts/keycloak-setup.sh
 compose ps
 
-echo "=== 2/9. Продуктовый сценарий и SQL-схема ==="
+echo "=== 2/12. Продуктовый сценарий и SQL-схема ==="
 sh scripts/demo_product.sh
 
-echo "=== 3/9. Технический мониторинг ==="
+echo "=== 3/12. RBAC ==="
+sh scripts/demo_rbac.sh
+
+echo "=== 4/12. Технический мониторинг ==="
 sh scripts/demo_monitoring.sh
 
-echo "=== 4/9. WAF ==="
+echo "=== 5/12. WAF ==="
 sh scripts/demo_waf.sh
 
-echo "=== 5/9. Сетевая сегментация ==="
+echo "=== 6/12. ACL ==="
+sh scripts/demo_acl.sh
+
+echo "=== 7/12. TLS ==="
+sh scripts/demo_tls.sh
+
+echo "=== 8/12. Сетевая сегментация ==="
 sh scripts/check_network.sh
 
-echo "=== 6/9. Ошибка при запрете необходимой связи ==="
+echo "=== 9/12. Ошибка при запрете необходимой связи ==="
 sh scripts/demo_network_failure.sh
 
-echo "=== 7/9. Бэкап и восстановление ==="
+echo "=== 10/12. Бэкап и восстановление ==="
 sh scripts/demo_backup_restore.sh
 
-echo "=== 8/9. Failover PostgreSQL и RabbitMQ ==="
+echo "=== 11/12. Failover PostgreSQL и RabbitMQ ==="
 sh scripts/demo_ha.sh
 
-echo "=== 9/9. Итог ==="
-echo "[PASS] отдельный frontend доступен на http://127.0.0.1:8000/"
+echo "=== 12/12. Итог ==="
+echo "[PASS] frontend доступен через WAF и TLS на https://localhost:8443/"
 echo "[PASS] REST API Gateway, gRPC и продуктовый CRUD"
 echo "[PASS] SQL-файл и применённая схема PostgreSQL"
 echo "[PASS] PostgreSQL, Redis и RabbitMQ"
 echo "[PASS] Prometheus, Grafana, экспортёры и два дашборда"
 echo "[PASS] WAF: rate limit, SQL injection и XSS"
+echo "[PASS] RBAC viewer/operator/admin, IP ACL и TLS"
 echo "[PASS] разрешённые, запрещённые связи и контролируемый сетевой отказ"
 echo "[PASS] backup/restore во временную БД"
 echo "[PASS] PostgreSQL master -> standby и RabbitMQ leader -> standby"
