@@ -186,6 +186,33 @@ services:
 
   # ==================== Сервисы приложения ====================
 
+  waf:
+    image: docker.io/owasp/modsecurity-crs:4.31.0-nginx-alpine-202611300311
+    environment:
+      BACKEND: http://frontend:8080
+      PORT: "8080"
+      MODSEC_RULE_ENGINE: "On"
+      BLOCKING_PARANOIA: "1"
+      DETECTION_PARANOIA: "1"
+      ANOMALY_INBOUND: "5"
+      ANOMALY_OUTBOUND: "5"
+      SERVER_NAME: localhost
+      SERVER_TOKENS: "off"
+    volumes:
+      - ./infrastructure/waf/rate-limit.conf:/etc/nginx/conf.d/00-rate-limit.conf:ro
+    depends_on:
+      frontend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8080"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - frontend-net
+
   frontend:
     build:
       context: .
@@ -193,8 +220,8 @@ services:
     depends_on:
       api-gateway:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:8000:8080"
+    expose:
+      - "8080"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]

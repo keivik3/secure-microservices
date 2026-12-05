@@ -35,6 +35,7 @@ check() {  # $1=ожидание(ok/deny) $2=откуда(сервис) $3=ку�
 }
 
 echo "=== Явные разрешения (одна сеть) ==="
+check ok   waf                   frontend    8080  "WAF проксирует трафик в frontend"
 check ok   frontend              api-gateway 8000  "frontend в frontend-net, gateway доступен"
 check ok   api-gateway           repair-service 50054 "gateway в app-net, repair-service доступен"
 check ok   repair-service        postgres   5432 "repair-service в data-net, БД доступна"
@@ -43,6 +44,7 @@ check ok   repair-service        rabbitmq   5672 "repair-service в data-net, б
 check ok   notification-service  rabbitmq   5672 "консьюмер в data-net, брокер доступен"
 
 echo "=== Явные запреты (разные сети) ==="
+check deny waf                   postgres   5432 "WAF НЕ в data-net — БД недоступна"
 check deny frontend              postgres   5432 "frontend НЕ в data-net — БД недоступна"
 check deny api-gateway           postgres   5432 "gateway НЕ в data-net — БД недоступна"
 check deny api-gateway           rabbitmq   5672 "gateway НЕ в data-net — брокер недоступен"
