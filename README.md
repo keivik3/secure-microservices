@@ -8,6 +8,9 @@
 Браузер
    │  HTTP :8000
    ▼
+WAF (ModSecurity + OWASP CRS)
+   │  проверка rate limit, SQLi и XSS
+   ▼
 Frontend (Nginx) — интерфейс заявок
    │  HTTP/JSON /api
    ▼
@@ -91,6 +94,26 @@ CONTAINER_ENGINE=podman sh scripts/demo_monitoring.sh
 
 Скрипт проверяет 13 целей (targets) со статусом `UP`, собственные серии и загрузку
 обоих дашбордов в Grafana.
+
+## WAF
+
+Внешний HTTP-трафик проходит через ModSecurity v3 с OWASP Core Rule Set. Frontend не
+публикует отдельный host-порт, поэтому обойти WAF снаружи нельзя. Настроены:
+
+- не более 10 запросов с одного IP за 60 секунд; 11-й запрос получает `429`;
+- блокировка SQL injection правилами OWASP CRS с ответом `403`;
+- блокировка XSS правилами OWASP CRS с ответом `403`.
+
+Процедура проверки после запуска стенда:
+
+```sh
+CONTAINER_ENGINE=docker sh scripts/demo_waf.sh
+# или
+CONTAINER_ENGINE=podman sh scripts/demo_waf.sh
+```
+
+Скрипт доказывает, что безопасный запрос проходит, а каждое из трёх правил блокирует
+соответствующий запрос.
 
 Без сборки:
 
