@@ -198,13 +198,19 @@ services:
       ANOMALY_OUTBOUND: "5"
       SERVER_NAME: localhost
       SERVER_TOKENS: "off"
+      SSL_CERT_FILE: /etc/nginx/conf/server.crt
+      SSL_CERT_KEY_FILE: /etc/nginx/conf/server.key
+      SSL_PORT: "8443"
     volumes:
       - ./infrastructure/waf/rate-limit.conf:/etc/nginx/conf.d/00-rate-limit.conf:ro
+      - ./infrastructure/waf/acl.conf:/etc/nginx/conf.d/01-acl.conf:ro
+      - ./.tls/server.crt:/etc/nginx/conf/server.crt:ro
+      - ./.tls/server.key:/etc/nginx/conf/server.key:ro
     depends_on:
       frontend:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8000:8080"
+      - "127.0.0.1:8443:8443"
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -212,6 +218,17 @@ services:
       - ALL
     networks:
       - frontend-net
+
+  acl-denied-client:
+    build:
+      context: .
+      dockerfile: ./services/api_gateway/Dockerfile
+    profiles: ["acl-demo"]
+    entrypoint: ["sh", "-c", "sleep infinity"]
+    restart: "no"
+    networks:
+      frontend-net:
+        ipv4_address: 172.30.10.250
 
   frontend:
     build:
@@ -372,7 +389,7 @@ services:
       USER_SERVICE_URL: user-service:50053
       REPAIR_SERVICE_URL: repair-service:50054
       RATE_LIMIT_RPS: "5"     # защита от DDoS: 5 запросов/сек
-      RATE_LIMIT_BURST: "5"
+      RATE_LIMIT_BURST: "50"  # RBAC-сессия делает несколько внутренних RPC
     expose:
       - "50051"
       - "8010"
@@ -508,6 +525,9 @@ services:
 networks:
   frontend-net:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24
   app-net:
     driver: bridge
   data-net:

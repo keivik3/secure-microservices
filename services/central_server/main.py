@@ -174,6 +174,9 @@ class CentralServer(repair_pb2_grpc.RepairServiceServicer,
     def RefreshUserToken(self, request, context):
         return self._proxy(self._user.RefreshUserToken, request, context, "user", "RefreshUserToken")
 
+    def SetUserRole(self, request, context):
+        return self._proxy(self._user.SetUserRole, request, context, "user", "SetUserRole")
+
 
 def serve() -> None:
     bucket = TokenBucket(

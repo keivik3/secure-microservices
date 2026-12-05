@@ -107,6 +107,7 @@ class UserService(user_pb2_grpc.UserServiceServicer):
             id=0,  # id выдаёт Keycloak, наружу не пробрасываем (как в Go)
             accessToken=resp.accessToken,
             expiresIn=resp.expiresIn,
+            refreshToken=resp.refreshToken,
         )
 
     # ---------- LoginUser -> auth.Login ----------
@@ -142,6 +143,16 @@ class UserService(user_pb2_grpc.UserServiceServicer):
             accessToken=resp.accessToken,
             refreshToken=resp.refreshToken,
             expiresIn=resp.expiresIn,
+        )
+
+    def SetUserRole(self, request, context):
+        response = self._auth.SetUserRole(auth_pb.SetUserRoleRequest(
+            username=request.username,
+            role=request.role,
+        ))
+        return user_pb2.SetUserRoleResponse(
+            username=response.username,
+            role=response.role,
         )
 
 

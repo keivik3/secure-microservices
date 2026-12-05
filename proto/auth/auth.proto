@@ -33,9 +33,20 @@ message RefreshTokenRequest {
   string refreshToken = 1;
 }
 
+message SetUserRoleRequest {
+  string username = 1;
+  string role = 2;
+}
+
+message SetUserRoleResponse {
+  string username = 1;
+  string role = 2;
+}
+
 service AuthService {
   rpc Login (UserAuth) returns (TokenResponse);
   rpc ValidateToken (TokenRequest) returns (RoleResponse);
   rpc RegisterUser (RegisterUserRequest) returns (TokenResponse);
   rpc RefreshToken (RefreshTokenRequest) returns (TokenResponse);
+  rpc SetUserRole (SetUserRoleRequest) returns (SetUserRoleResponse);
 }

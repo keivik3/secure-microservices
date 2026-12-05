@@ -6,8 +6,9 @@ import logging
 import time
 
 import grpc
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import RedirectResponse, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google.protobuf.json_format import MessageToDict
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel, Field
@@ -17,13 +18,17 @@ sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen
 
 from proto.repair import repair_pb2 as pb
 from proto.repair import repair_pb2_grpc as pbg
+from proto.user import user_pb2 as user_pb
+from proto.user import user_pb2_grpc as user_pbg
 
 REPAIR_SERVICE_URL = os.getenv("REPAIR_SERVICE_URL", "repair-service:50054")
 ENABLE_DOCS = os.getenv("ENABLE_DOCS", "false").lower() == "true"
 
 channel = grpc.insecure_channel(REPAIR_SERVICE_URL)
 client = pbg.RepairServiceStub(channel)
+user_client = user_pbg.UserServiceStub(channel)
 logger = logging.getLogger("api.gateway")
+bearer = HTTPBearer(auto_error=False)
 app = FastAPI(
     title="Rail Repair API Gateway",
     docs_url="/docs" if ENABLE_DOCS else None,
@@ -83,6 +88,21 @@ class UpdateStatus(BaseModel):
     comment: str = Field(default="", max_length=2000)
 
 
+class RegisterUser(BaseModel):
+    username: str = Field(min_length=3, max_length=100)
+    email: str = Field(min_length=3, max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class LoginUser(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class SetRole(BaseModel):
+    role: str
+
+
 @app.get("/", include_in_schema=False)
 def root():
     if ENABLE_DOCS:
@@ -107,21 +127,56 @@ def enum_value(enum_type, value: str, field: str) -> int:
 
 def grpc_call(method, request):
     try:
-        return method(request, timeout=5)
+        return method(request, timeout=20)
     except grpc.RpcError as error:
         status = {
             grpc.StatusCode.INVALID_ARGUMENT: 400,
+            grpc.StatusCode.UNAUTHENTICATED: 401,
+            grpc.StatusCode.PERMISSION_DENIED: 403,
             grpc.StatusCode.NOT_FOUND: 404,
+            grpc.StatusCode.ALREADY_EXISTS: 409,
             grpc.StatusCode.FAILED_PRECONDITION: 409,
         }.get(error.code())
         if status is not None:
             raise HTTPException(status, error.details() or "request rejected") from error
-        logger.warning("repair RPC failed: code=%s details=%s", error.code(), error.details())
-        raise HTTPException(503, "repair service unavailable") from error
+        logger.warning("upstream RPC failed: code=%s details=%s", error.code(), error.details())
+        raise HTTPException(503, "upstream service unavailable") from error
 
 
 def ticket_json(ticket) -> dict:
     return MessageToDict(ticket, preserving_proto_field_name=True)
+
+
+def role_for_token(access_token: str) -> str:
+    response = grpc_call(user_client.ValidateUser, user_pb.TokenRequest(accessToken=access_token))
+    if response.role not in {"viewer", "operator", "admin"}:
+        raise HTTPException(403, "user has no application role")
+    return response.role
+
+
+def current_role(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer),
+) -> str:
+    if credentials is None:
+        raise HTTPException(401, "Bearer token required", headers={"WWW-Authenticate": "Bearer"})
+    return role_for_token(credentials.credentials)
+
+
+def require_roles(*allowed_roles):
+    def check(role: str = Depends(current_role)) -> str:
+        if role not in allowed_roles:
+            raise HTTPException(403, f"required role: {', '.join(allowed_roles)}")
+        return role
+    return check
+
+
+def auth_json(response, role: str) -> dict:
+    return {
+        "access_token": response.accessToken,
+        "refresh_token": response.refreshToken,
+        "expires_in": response.expiresIn,
+        "role": role,
+    }
 
 
 @app.get("/api/health")
@@ -133,8 +188,41 @@ def health():
     return {"status": "ok"}
 
 
+@app.post("/api/auth/register", status_code=201)
+def register_user(body: RegisterUser):
+    response = grpc_call(user_client.CreateUser, user_pb.CreateUserRequest(
+        username=validate_text(body.username, "username"),
+        email=validate_text(body.email, "email"),
+        password=body.password,
+    ))
+    return auth_json(response, role_for_token(response.accessToken))
+
+
+@app.post("/api/auth/login")
+def login_user(body: LoginUser):
+    response = grpc_call(user_client.LoginUser, user_pb.UserLoginRequest(
+        username=validate_text(body.username, "username"),
+        password=body.password,
+    ))
+    return auth_json(response, role_for_token(response.accessToken))
+
+
+@app.get("/api/auth/me")
+def auth_me(role: str = Depends(current_role)):
+    return {"role": role}
+
+
+@app.put("/api/admin/users/{username}/role")
+def set_user_role(username: str, body: SetRole, _role: str = Depends(require_roles("admin"))):
+    response = grpc_call(user_client.SetUserRole, user_pb.SetUserRoleRequest(
+        username=validate_text(username, "username"),
+        role=body.role,
+    ))
+    return {"username": response.username, "role": response.role}
+
+
 @app.post("/api/tickets", status_code=201)
-def create_ticket(body: TicketCreate):
+def create_ticket(body: TicketCreate, _role: str = Depends(require_roles("operator", "admin"))):
     response = grpc_call(client.CreateTicket, pb.CreateTicketRequest(
         track_section=validate_text(body.track_section, "track_section"),
         defect_type=enum_value(pb.DefectType, body.defect_type, "defect_type"),
@@ -152,6 +240,7 @@ def list_tickets(
     track_section: str = Query("", max_length=200),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    _role: str = Depends(require_roles("viewer", "operator", "admin")),
 ):
     response = grpc_call(client.ListTickets, pb.ListTicketsRequest(
         status=enum_value(pb.Status, status, "status") if status else 0,
@@ -167,13 +256,14 @@ def list_tickets(
 
 
 @app.get("/api/tickets/{ticket_id}")
-def get_ticket(ticket_id: int):
+def get_ticket(ticket_id: int, _role: str = Depends(require_roles("viewer", "operator", "admin"))):
     response = grpc_call(client.GetTicket, pb.GetTicketRequest(id=ticket_id))
     return ticket_json(response.ticket)
 
 
 @app.post("/api/tickets/{ticket_id}/assign")
-def assign_ticket(ticket_id: int, body: AssignTicket):
+def assign_ticket(ticket_id: int, body: AssignTicket,
+                  _role: str = Depends(require_roles("operator", "admin"))):
     response = grpc_call(client.AssignTicket, pb.AssignTicketRequest(
         id=ticket_id,
         crew=validate_text(body.crew, "crew"),
@@ -183,7 +273,8 @@ def assign_ticket(ticket_id: int, body: AssignTicket):
 
 
 @app.post("/api/tickets/{ticket_id}/status")
-def update_status(ticket_id: int, body: UpdateStatus):
+def update_status(ticket_id: int, body: UpdateStatus,
+                  _role: str = Depends(require_roles("operator", "admin"))):
     response = grpc_call(client.UpdateTicketStatus, pb.UpdateTicketStatusRequest(
         id=ticket_id,
         status=enum_value(pb.Status, body.status, "status"),
@@ -193,6 +284,6 @@ def update_status(ticket_id: int, body: UpdateStatus):
 
 
 @app.delete("/api/tickets/{ticket_id}")
-def delete_ticket(ticket_id: int):
+def delete_ticket(ticket_id: int, _role: str = Depends(require_roles("admin"))):
     response = grpc_call(client.DeleteTicket, pb.DeleteTicketRequest(id=ticket_id))
     return {"success": response.success}

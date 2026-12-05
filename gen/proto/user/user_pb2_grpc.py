@@ -5,7 +5,7 @@ import warnings
 
 from proto.user import user_pb2 as proto_dot_user_dot_user__pb2
 
-GRPC_GENERATED_VERSION = '1.84.1'
+GRPC_GENERATED_VERSION = '1.85.1'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -54,6 +54,11 @@ class UserServiceStub:
                 request_serializer=proto_dot_user_dot_user__pb2.RefreshUserTokenRequest.SerializeToString,
                 response_deserializer=proto_dot_user_dot_user__pb2.RefreshUserTokenResponse.FromString,
                 _registered_method=True)
+        self.SetUserRole = channel.unary_unary(
+                '/user.UserService/SetUserRole',
+                request_serializer=proto_dot_user_dot_user__pb2.SetUserRoleRequest.SerializeToString,
+                response_deserializer=proto_dot_user_dot_user__pb2.SetUserRoleResponse.FromString,
+                _registered_method=True)
 
 
 class UserServiceServicer:
@@ -83,6 +88,12 @@ class UserServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SetUserRole(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_UserServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -105,6 +116,11 @@ def add_UserServiceServicer_to_server(servicer, server):
                     servicer.RefreshUserToken,
                     request_deserializer=proto_dot_user_dot_user__pb2.RefreshUserTokenRequest.FromString,
                     response_serializer=proto_dot_user_dot_user__pb2.RefreshUserTokenResponse.SerializeToString,
+            ),
+            'SetUserRole': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetUserRole,
+                    request_deserializer=proto_dot_user_dot_user__pb2.SetUserRoleRequest.FromString,
+                    response_serializer=proto_dot_user_dot_user__pb2.SetUserRoleResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -215,6 +231,33 @@ class UserService:
             '/user.UserService/RefreshUserToken',
             proto_dot_user_dot_user__pb2.RefreshUserTokenRequest.SerializeToString,
             proto_dot_user_dot_user__pb2.RefreshUserTokenResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetUserRole(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/user.UserService/SetUserRole',
+            proto_dot_user_dot_user__pb2.SetUserRoleRequest.SerializeToString,
+            proto_dot_user_dot_user__pb2.SetUserRoleResponse.FromString,
             options,
             channel_credentials,
             insecure,
