@@ -64,12 +64,39 @@ RabbitMQ, сети, backup/restore и failover.
 Если порт `8000` занят, остановите стенд другого движка: `podman compose down` или
 `docker compose down`.
 
+## Технический мониторинг
+
+В стенд входят Prometheus и Grafana с автоматически настроенным источником данных и
+двумя готовыми дашбордами. Prometheus собирает:
+
+- собственные HTTP/gRPC/event-метрики `api-gateway`, `central-server`,
+  `repair-service`, `auth-service`, `user-service` и `notification-service`;
+- Linux-метрики через Node Exporter;
+- PostgreSQL, Redis и Nginx через профильные экспортёры;
+- встроенные метрики RabbitMQ и Keycloak.
+
+После `sh scripts/init_env.sh` и `docker compose up --build -d` доступны:
+
+- Prometheus: <http://127.0.0.1:9091/>;
+- Grafana: <http://127.0.0.1:3000/>, логин `admin`, пароль из
+  `GRAFANA_ADMIN_PASSWORD` в локальном `.env`.
+
+Отдельная проверка для защиты (после запуска стенда):
+
+```sh
+CONTAINER_ENGINE=docker sh scripts/demo_monitoring.sh
+# или
+CONTAINER_ENGINE=podman sh scripts/demo_monitoring.sh
+```
+
+Скрипт проверяет 13 целей (targets) со статусом `UP`, собственные серии и загрузку
+обоих дашбордов в Grafana.
+
 Без сборки:
 
 ```sh
 SKIP_BUILD=1 sh scripts/demo.sh docker
 SKIP_BUILD=1 sh scripts/demo.sh podman
 ```
-
 
 Мы все сможем и сдадим на отлично !! <3

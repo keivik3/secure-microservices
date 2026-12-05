@@ -1,10 +1,10 @@
 # Rail Repair gRPC — заявки на ремонт железной дороги.
 #
-# ДЗ 4: сегментация сетей. Три изолированных сегмента вместо одной плоской сети:
+# Сегментация сетей. Четыре изолированных сегмента вместо одной плоской сети:
 #   frontend-net — frontend передаёт REST-запросы только в api-gateway
 #   app-net      — gRPC-сервисы общаются между собой
 #   data-net     — хранилища недоступны сервисам из frontend-net и app-net без data-net
-# Сервис, подключённый к нескольким сетям, — маршрутизатор между сегментами.
+#   monitoring-net — Prometheus, Grafana и endpoints технических метрик
 # Проверка сегментации: scripts/check_network.sh
 
 x-postgres-ha: &postgres-ha
@@ -49,6 +49,7 @@ services:
     environment:
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Run sh scripts/init_env.sh}
+      KC_METRICS_ENABLED: "true"
     ports:
       - "127.0.0.1:8080:8080"
     restart: unless-stopped            # ДЗ 5: автоперезапуск при падении
@@ -91,6 +92,8 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}
     ports:
       - "127.0.0.1:15672:15672"  # панель управления (для демонстрации событий на защите)
+    volumes:
+      - ./infrastructure/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
@@ -99,6 +102,7 @@ services:
       retries: 12
     networks:
       - data-net
+      - monitoring-net
 
   prometheus:
     image: docker.io/prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
@@ -109,8 +113,76 @@ services:
     restart: unless-stopped
     networks:
       - app-net
+      - monitoring-net
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.retention.time=15d'
+
+  grafana:
+    image: docker.io/grafana/grafana:13.3.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Run sh scripts/init_env.sh}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    networks:
+      - monitoring-net
+
+  node-exporter:
+    image: docker.io/prom/node-exporter:v1.10.0
+    command:
+      - '--path.rootfs=/host'
+      - '--collector.filesystem.mount-points-exclude=^/(dev|proc|sys|host/var/lib/containers/.+)($$|/)'
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+    networks:
+      - monitoring-net
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://app:${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh}@postgres:5432/rail_repair?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - data-net
+      - monitoring-net
+
+  redis-exporter:
+    image: docker.io/oliver006/redis_exporter:v1.99.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - data-net
+      - monitoring-net
+
+  nginx-exporter:
+    image: docker.io/nginx/nginx-prometheus-exporter:1.5.3
+    command:
+      - '--nginx.scrape-uri=http://frontend:8081/stub_status'
+    depends_on:
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - frontend-net
+      - monitoring-net
 
   # ==================== Сервисы приложения ====================
 
@@ -153,6 +225,7 @@ services:
       ENABLE_GRPC_REFLECTION: "true"
     expose:
       - "50054"
+      - "8010"
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -181,6 +254,9 @@ services:
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: app
       RABBITMQ_PASS: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}
+      METRICS_PORT: "8011"
+    expose:
+      - "8011"
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -190,7 +266,8 @@ services:
     cap_drop:
       - ALL
     networks:
-      - data-net                       # нужен ТОЛЬКО брокер; в app-net его не пускаем
+      - data-net                       # брокер; в app-net сервис не пускаем
+      - monitoring-net                 # endpoint технических метрик
 
   api-gateway:
     build:
@@ -229,12 +306,14 @@ services:
         condition: service_started
     environment:
       PORT: "8081"
+      METRICS_PORT: "8012"
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: master
       KEYCLOAK_CLIENT_ID: my_app
       KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:?Добавьте KEYCLOAK_CLIENT_SECRET в .env}
     expose:
       - "8081"
+      - "8012"
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -295,9 +374,11 @@ services:
         condition: service_healthy
     environment:
       PORT: "50053"
+      METRICS_PORT: "8013"
       AUTH_SERVICE_URL: auth-service:8081
     expose:
       - "50053"
+      - "8013"
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -396,7 +477,7 @@ services:
     networks:
       - data-net
 
-# ДЗ 4: три изолированных сегмента
+# Изолированные сетевые сегменты
 networks:
   frontend-net:
     driver: bridge
@@ -404,9 +485,12 @@ networks:
     driver: bridge
   data-net:
     driver: bridge
+  monitoring-net:
+    driver: bridge
 
 volumes:
   pgdata:
+  grafana-data:
   rabbitmq-ha-master-data:
   rabbitmq-ha-standby-1-data:
   rabbitmq-ha-standby-2-data:
