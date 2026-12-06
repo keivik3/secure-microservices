@@ -88,7 +88,7 @@ wait_waf() {
     return 1
 }
 
-echo "=== 1/12. Сборка и запуск ==="
+echo "=== 1/13. Сборка и запуск ==="
 sync_existing_postgres_password
 if [ "${SKIP_BUILD:-0}" = "1" ]; then
     compose up -d
@@ -102,37 +102,40 @@ wait_waf
 sh scripts/keycloak-setup.sh
 compose ps
 
-echo "=== 2/12. Продуктовый сценарий и SQL-схема ==="
+echo "=== 2/13. Продуктовый сценарий и SQL-схема ==="
 sh scripts/demo_product.sh
 
-echo "=== 3/12. RBAC ==="
+echo "=== 3/13. RBAC ==="
 sh scripts/demo_rbac.sh
 
-echo "=== 4/12. Технический мониторинг ==="
+echo "=== 4/13. Технический мониторинг ==="
 sh scripts/demo_monitoring.sh
 
-echo "=== 5/12. WAF ==="
+echo "=== 5/13. WAF ==="
 sh scripts/demo_waf.sh
 
-echo "=== 6/12. ACL ==="
+echo "=== 6/13. ACL ==="
 sh scripts/demo_acl.sh
 
-echo "=== 7/12. TLS ==="
+echo "=== 7/13. TLS ==="
 sh scripts/demo_tls.sh
 
-echo "=== 8/12. Сетевая сегментация ==="
+echo "=== 8/13. Балансировка и нагрузочное тестирование ==="
+sh scripts/demo_load_balancing.sh
+
+echo "=== 9/13. Сетевая сегментация ==="
 sh scripts/check_network.sh
 
-echo "=== 9/12. Ошибка при запрете необходимой связи ==="
+echo "=== 10/13. Ошибка при запрете необходимой связи ==="
 sh scripts/demo_network_failure.sh
 
-echo "=== 10/12. Бэкап и восстановление ==="
+echo "=== 11/13. Бэкап и восстановление ==="
 sh scripts/demo_backup_restore.sh
 
-echo "=== 11/12. Failover PostgreSQL и RabbitMQ ==="
+echo "=== 12/13. Failover PostgreSQL и RabbitMQ ==="
 sh scripts/demo_ha.sh
 
-echo "=== 12/12. Итог ==="
+echo "=== 13/13. Итог ==="
 echo "[PASS] frontend доступен через WAF и TLS на https://localhost:8443/"
 echo "[PASS] REST API Gateway, gRPC и продуктовый CRUD"
 echo "[PASS] SQL-файл и применённая схема PostgreSQL"
@@ -140,6 +143,7 @@ echo "[PASS] PostgreSQL, Redis и RabbitMQ"
 echo "[PASS] Prometheus, Grafana, экспортёры и два дашборда"
 echo "[PASS] WAF: rate limit, SQL injection и XSS"
 echo "[PASS] RBAC viewer/operator/admin, IP ACL и TLS"
+echo "[PASS] HAProxy распределяет k6-нагрузку между двумя API Gateway"
 echo "[PASS] разрешённые, запрещённые связи и контролируемый сетевой отказ"
 echo "[PASS] backup/restore во временную БД"
 echo "[PASS] PostgreSQL master -> standby и RabbitMQ leader -> standby"
