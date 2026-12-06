@@ -18,14 +18,14 @@ grpc() {
 }
 
 gateway() {
-    compose exec -T api-gateway python -c '
+    printf '%s' "$gateway_token" | compose exec -T api-gateway python -c '
 import sys
 import urllib.request
 request = urllib.request.Request("http://127.0.0.1:8000" + sys.argv[1])
-request.add_header("Authorization", "Bearer " + sys.argv[2])
-response = urllib.request.urlopen(request, timeout=7)
+request.add_header("Authorization", "Bearer " + sys.stdin.read().strip())
+response = urllib.request.urlopen(request, timeout=25)
 print(f"{response.status}|{response.read().decode()}")
-' "$1" "$gateway_token"
+' "$1"
 }
 
 cleanup() {
@@ -119,7 +119,7 @@ request = urllib.request.Request(
     data=json.dumps({"username": "admin", "password": sys.stdin.read()}).encode(),
     headers={"Content-Type": "application/json"},
 )
-print(json.load(urllib.request.urlopen(request, timeout=10))["access_token"])
+print(json.load(urllib.request.urlopen(request, timeout=25))["access_token"])
 ')"
 gateway_ticket="$(gateway "/api/tickets/$ticket_id")"
 printf '%s\n' "$gateway_ticket"

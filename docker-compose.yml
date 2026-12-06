@@ -186,8 +186,40 @@ services:
 
   # ==================== Сервисы приложения ====================
 
+  tls-loader:
+    image: docker.io/owasp/modsecurity-crs:4.31.0-nginx-alpine-202611300311
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-eu", "-c"]
+    command:
+      - |
+        cp /source/server.crt /target/server.crt
+        cp /source/server.key /target/server.key
+        chown 101:101 /target/server.crt /target/server.key
+        chmod 644 /target/server.crt
+        chmod 600 /target/server.key
+    volumes:
+      - ./.tls:/source:ro
+      - waf-tls:/target
+    network_mode: none
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+
   waf:
     image: docker.io/owasp/modsecurity-crs:4.31.0-nginx-alpine-202611300311
+    entrypoint: ["/bin/sh", "-eu", "-c"]
+    command:
+      - |
+        attempt=1
+        while [ "$$attempt" -le 30 ]; do
+          if [ -r /run/tls/server.crt ] && [ -r /run/tls/server.key ]; then
+            exec /docker-entrypoint.sh nginx -g 'daemon off;'
+          fi
+          sleep 1
+          attempt=$$((attempt + 1))
+        done
+        echo "TLS files are not readable" >&2
+        exit 1
     environment:
       BACKEND: http://frontend:8080
       PORT: "8080"
@@ -198,14 +230,13 @@ services:
       ANOMALY_OUTBOUND: "5"
       SERVER_NAME: localhost
       SERVER_TOKENS: "off"
-      SSL_CERT_FILE: /etc/nginx/conf/server.crt
-      SSL_CERT_KEY_FILE: /etc/nginx/conf/server.key
+      SSL_CERT_FILE: /run/tls/server.crt
+      SSL_CERT_KEY_FILE: /run/tls/server.key
       SSL_PORT: "8443"
     volumes:
       - ./infrastructure/waf/rate-limit.conf:/etc/nginx/conf.d/00-rate-limit.conf:ro
       - ./infrastructure/waf/acl.conf:/etc/nginx/conf.d/01-acl.conf:ro
-      - ./.tls/server.crt:/etc/nginx/conf/server.crt:ro
-      - ./.tls/server.key:/etc/nginx/conf/server.key:ro
+      - waf-tls:/run/tls:ro
     depends_on:
       frontend:
         condition: service_healthy
@@ -538,6 +569,7 @@ networks:
 volumes:
   pgdata:
   grafana-data:
+  waf-tls:
   rabbitmq-ha-master-data:
   rabbitmq-ha-standby-1-data:
   rabbitmq-ha-standby-2-data:

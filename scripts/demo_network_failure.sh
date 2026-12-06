@@ -15,7 +15,7 @@ request = urllib.request.Request(
     data=json.dumps({"username": "admin", "password": sys.stdin.read()}).encode(),
     headers={"Content-Type": "application/json"},
 )
-print(json.load(urllib.request.urlopen(request, timeout=10))["access_token"])
+print(json.load(urllib.request.urlopen(request, timeout=25))["access_token"])
 '
 }
 

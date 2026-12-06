@@ -17,11 +17,20 @@ sh scripts/init_tls.sh >/dev/null
 
 if [ "${RESTART_WAF:-1}" = 1 ]; then
     . scripts/lib/runtime.sh
-    compose restart waf >/dev/null
+    compose run --rm tls-loader >/dev/null
+    waf_container="$(service_container_id waf)"
+    [ -n "$waf_container" ] || fail "контейнер WAF не запущен"
+    container kill --signal HUP "$waf_container" >/dev/null
+    expected_serial="$(openssl x509 -in "$tls_dir/server.crt" -noout -serial | cut -d= -f2)"
     attempt=1
     while [ "$attempt" -le 30 ]; do
-        if curl --cacert "$tls_dir/ca.crt" -fsS \
-            https://localhost:8443/healthz >/dev/null 2>&1; then
+        served_serial="$(
+            printf '\n' | openssl s_client -connect localhost:8443 -servername localhost 2>/dev/null | \
+                openssl x509 -noout -serial 2>/dev/null | cut -d= -f2 || true
+        )"
+        if [ "$served_serial" = "$expected_serial" ] && \
+            curl --cacert "$tls_dir/ca.crt" -fsS \
+                https://localhost:8443/healthz >/dev/null 2>&1; then
             break
         fi
         [ "$attempt" -lt 30 ] || {
@@ -34,4 +43,4 @@ if [ "${RESTART_WAF:-1}" = 1 ]; then
     done
 fi
 
-echo "Старый сертификат отозван (serial $serial), новый выпущен и WAF перезапущен"
+echo "Старый сертификат отозван (serial $serial), новый выпущен и WAF перезагружен"
