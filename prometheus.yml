@@ -9,7 +9,11 @@ scrape_configs:
 
   - job_name: api-gateway
     static_configs:
-      - targets: [api-gateway:8000]
+      - targets: [api-gateway:8000, api-gateway-2:8000]
+
+  - job_name: haproxy
+    static_configs:
+      - targets: [haproxy:8404]
 
   - job_name: central-server
     static_configs:

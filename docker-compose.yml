@@ -1,7 +1,7 @@
 # Rail Repair gRPC — заявки на ремонт железной дороги.
 #
 # Сегментация сетей. Четыре изолированных сегмента вместо одной плоской сети:
-#   frontend-net — frontend передаёт REST-запросы только в api-gateway
+#   frontend-net — frontend передаёт REST-запросы через HAProxy
 #   app-net      — gRPC-сервисы общаются между собой
 #   data-net     — хранилища недоступны сервисам из frontend-net и app-net без data-net
 #   monitoring-net — Prometheus, Grafana и endpoints технических метрик
@@ -38,6 +38,34 @@ x-rabbitmq-ha: &rabbitmq-ha
   restart: "no"
   networks:
     - data-net
+
+x-api-gateway: &api-gateway
+  build:
+    context: .
+    dockerfile: ./services/api_gateway/Dockerfile
+  depends_on:
+    central-server:
+      condition: service_healthy
+  environment:
+    REPAIR_SERVICE_URL: central-server:50051
+  expose:
+    - "8000"
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+  networks:
+    - frontend-net
+    - app-net
 
 services:
 
@@ -266,7 +294,7 @@ services:
       context: .
       dockerfile: ./services/frontend/Dockerfile
     depends_on:
-      api-gateway:
+      haproxy:
         condition: service_healthy
     expose:
       - "8080"
@@ -278,6 +306,35 @@ services:
       retries: 30
     networks:
       - frontend-net
+
+  haproxy:
+    image: docker.io/library/haproxy:3.0-alpine
+    volumes:
+      - ./infrastructure/haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      api-gateway-2:
+        condition: service_healthy
+    expose:
+      - "8000"
+      - "8404"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "haproxy", "-c", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - frontend-net
+      - monitoring-net
 
   repair-service:
     build:
@@ -345,32 +402,23 @@ services:
       - monitoring-net                 # endpoint технических метрик
 
   api-gateway:
-    build:
-      context: .
-      dockerfile: ./services/api_gateway/Dockerfile
+    <<: *api-gateway
+
+  api-gateway-2:
+    <<: *api-gateway
+
+  load-test:
+    image: docker.io/grafana/k6:0.54.0
+    profiles: ["load-test"]
+    volumes:
+      - ./tests/load:/scripts:ro
+    command: ["run", "--quiet", "/scripts/load-test.js"]
     depends_on:
-      central-server:
+      haproxy:
         condition: service_healthy
-    environment:
-      REPAIR_SERVICE_URL: central-server:50051
-    expose:
-      - "8000"
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    restart: "no"
     networks:
       - frontend-net
-      - app-net
     
   auth-service:
     build:

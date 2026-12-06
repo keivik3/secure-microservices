@@ -14,9 +14,10 @@ WAF (ModSecurity + OWASP CRS)
 Frontend (Nginx) — интерфейс заявок
    │  HTTP/JSON /api
    ▼
-API Gateway (FastAPI) — валидация HTTP-ввода
-   │  gRPC :50054
-   ▼
+HAProxy (round-robin)
+   ├─► API Gateway 1 (FastAPI) ─┐
+   └─► API Gateway 2 (FastAPI) ─┴─ gRPC :50054
+                                  ▼
 Repair Service ─┬─► PostgreSQL (заявки)
                 ├─► Redis (кэш ticket:{id}, TTL 5 мин)
                 └─► RabbitMQ (события repair.*)
@@ -43,7 +44,7 @@ reporter, crew (бригада), planned_date, created_at, updated_at, comment.
 
 ```
 proto/                  контракты gRPC и сгенерированные клиенты
-services/frontend/      веб-интерфейс и reverse proxy к API Gateway
+services/frontend/      веб-интерфейс и reverse proxy к HAProxy
 services/api_gateway/   REST → gRPC (FastAPI), валидация ввода
 services/repair_service/ заявки: Postgres + Redis + RabbitMQ
 services/notification_service/ консьюмер событий
@@ -58,8 +59,8 @@ sh scripts/demo.sh docker
 sh scripts/demo.sh podman
 ```
 
-Проверяются REST API Gateway, валидация ввода, CRUD, SQL-схема, Redis,
-RabbitMQ, сети, backup/restore и failover.
+Проверяются REST API Gateway, балансировка HAProxy, нагрузочный тест, валидация ввода,
+CRUD, SQL-схема, Redis, RabbitMQ, сети, backup/restore и failover.
 
 После запуска <https://localhost:8443/> открывает веб-интерфейс. Для доверия
 локальному CA импортируйте `.tls/ca.crt` в браузер. В интерфейсе можно
@@ -93,8 +94,23 @@ CONTAINER_ENGINE=docker sh scripts/demo_monitoring.sh
 CONTAINER_ENGINE=podman sh scripts/demo_monitoring.sh
 ```
 
-Скрипт проверяет 13 целей (targets) со статусом `UP`, собственные серии и загрузку
+Скрипт проверяет 14 jobs, обе реплики API Gateway со статусом `UP`, собственные серии и загрузку
 обоих дашбордов в Grafana.
+
+## Балансировка и нагрузочный тест
+
+Две реплики `api-gateway` обрабатывают HTTP-запросы. Frontend обращается к HAProxy,
+который балансирует запросы алгоритмом `roundrobin` и исключает нездоровые backend-сервисы
+по `GET /api/health`. Prometheus собирает метрики обеих реплик и HAProxy.
+
+Нагрузочный тест k6 создаёт 20 RPS в течение 10 секунд. Тест завершается ошибкой, если
+доля HTTP-ошибок достигла 1%, p95 превысил 1 секунду или какая-либо реплика не получила запросов.
+
+```sh
+CONTAINER_ENGINE=docker sh scripts/demo_load_balancing.sh
+# или
+CONTAINER_ENGINE=podman sh scripts/demo_load_balancing.sh
+```
 
 ## WAF
 

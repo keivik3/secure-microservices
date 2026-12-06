@@ -33,15 +33,22 @@ payload = json.load(urllib.request.urlopen(
 ))
 targets = payload["data"]["activeTargets"]
 expected = {
-    "api-gateway", "auth-service", "central-server", "keycloak", "linux",
+    "api-gateway", "auth-service", "central-server", "haproxy", "keycloak", "linux",
     "nginx", "notification-service", "postgresql", "prometheus", "rabbitmq",
     "redis", "repair-service", "user-service",
 }
 states = {target["labels"]["job"]: target["health"] for target in targets}
 missing = expected - states.keys()
 down = {job: states[job] for job in expected & states.keys() if states[job] != "up"}
-if missing or down:
-    raise SystemExit(f"missing={sorted(missing)} down={down}")
+gateway_targets = [target for target in targets if target["labels"]["job"] == "api-gateway"]
+gateway_down = [
+    target["labels"]["instance"] for target in gateway_targets if target["health"] != "up"
+]
+if missing or down or len(gateway_targets) != 2 or gateway_down:
+    raise SystemExit(
+        f"missing={sorted(missing)} down={down} "
+        f"api_gateway_targets={len(gateway_targets)} api_gateway_down={gateway_down}"
+    )
 print("UP: " + ", ".join(sorted(expected)))
 '; then
         break
@@ -50,7 +57,7 @@ print("UP: " + ", ".join(sorted(expected)))
     sleep 2
     attempt=$((attempt + 1))
 done
-pass "13/13 targets доступны"
+pass "14 jobs и обе реплики API Gateway доступны"
 
 echo "=== 3. Собственные метрики ==="
 attempt=1
