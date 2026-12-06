@@ -186,8 +186,40 @@ services:
 
   # ==================== Сервисы приложения ====================
 
+  tls-loader:
+    image: docker.io/owasp/modsecurity-crs:4.31.0-nginx-alpine-202611300311
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-eu", "-c"]
+    command:
+      - |
+        cp /source/server.crt /target/server.crt
+        cp /source/server.key /target/server.key
+        chown 101:101 /target/server.crt /target/server.key
+        chmod 644 /target/server.crt
+        chmod 600 /target/server.key
+    volumes:
+      - ./.tls:/source:ro
+      - waf-tls:/target
+    network_mode: none
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+
   waf:
     image: docker.io/owasp/modsecurity-crs:4.31.0-nginx-alpine-202611300311
+    entrypoint: ["/bin/sh", "-eu", "-c"]
+    command:
+      - |
+        attempt=1
+        while [ "$$attempt" -le 30 ]; do
+          if [ -r /run/tls/server.crt ] && [ -r /run/tls/server.key ]; then
+            exec /docker-entrypoint.sh nginx -g 'daemon off;'
+          fi
+          sleep 1
+          attempt=$$((attempt + 1))
+        done
+        echo "TLS files are not readable" >&2
+        exit 1
     environment:
       BACKEND: http://frontend:8080
       PORT: "8080"
@@ -198,13 +230,18 @@ services:
       ANOMALY_OUTBOUND: "5"
       SERVER_NAME: localhost
       SERVER_TOKENS: "off"
+      SSL_CERT_FILE: /run/tls/server.crt
+      SSL_CERT_KEY_FILE: /run/tls/server.key
+      SSL_PORT: "8443"
     volumes:
       - ./infrastructure/waf/rate-limit.conf:/etc/nginx/conf.d/00-rate-limit.conf:ro
+      - ./infrastructure/waf/acl.conf:/etc/nginx/conf.d/01-acl.conf:ro
+      - waf-tls:/run/tls:ro
     depends_on:
       frontend:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8000:8080"
+      - "127.0.0.1:8443:8443"
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -212,6 +249,17 @@ services:
       - ALL
     networks:
       - frontend-net
+
+  acl-denied-client:
+    build:
+      context: .
+      dockerfile: ./services/api_gateway/Dockerfile
+    profiles: ["acl-demo"]
+    entrypoint: ["sh", "-c", "sleep infinity"]
+    restart: "no"
+    networks:
+      frontend-net:
+        ipv4_address: 172.30.10.250
 
   frontend:
     build:
@@ -372,7 +420,7 @@ services:
       USER_SERVICE_URL: user-service:50053
       REPAIR_SERVICE_URL: repair-service:50054
       RATE_LIMIT_RPS: "5"     # защита от DDoS: 5 запросов/сек
-      RATE_LIMIT_BURST: "5"
+      RATE_LIMIT_BURST: "50"  # RBAC-сессия делает несколько внутренних RPC
     expose:
       - "50051"
       - "8010"
@@ -508,6 +556,9 @@ services:
 networks:
   frontend-net:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24
   app-net:
     driver: bridge
   data-net:
@@ -518,6 +569,7 @@ networks:
 volumes:
   pgdata:
   grafana-data:
+  waf-tls:
   rabbitmq-ha-master-data:
   rabbitmq-ha-standby-1-data:
   rabbitmq-ha-standby-2-data:

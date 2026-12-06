@@ -4,7 +4,8 @@ cd "$(dirname "$0")/.."
 
 . scripts/lib/runtime.sh
 
-base_url="${WAF_URL:-http://127.0.0.1:8000}"
+base_url="${WAF_URL:-https://localhost:8443}"
+ca_file="${TLS_CA_FILE:-.tls/ca.crt}"
 
 command -v curl >/dev/null 2>&1 || fail "curl не найден"
 
@@ -25,7 +26,7 @@ restart_waf() {
 }
 
 request_status() {
-    curl -sS -o /dev/null -w '%{http_code}' "$@"
+    curl --cacert "$ca_file" -sS -o /dev/null -w '%{http_code}' "$@"
 }
 
 echo "=== 1. Обычный запрос проходит через WAF ==="

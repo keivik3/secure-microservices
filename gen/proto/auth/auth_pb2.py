@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15proto/auth/auth.proto\x12\x04\x61uth\"=\n\x08UserAuth\x12\x10\n\x08username\x18\x01 \x01(\t\x12\r\n\x05\x65mail\x18\x02 \x01(\t\x12\x10\n\x08password\x18\x03 \x01(\t\"H\n\x13RegisterUserRequest\x12\x10\n\x08username\x18\x01 \x01(\t\x12\r\n\x05\x65mail\x18\x02 \x01(\t\x12\x10\n\x08password\x18\x03 \x01(\t\"#\n\x0cTokenRequest\x12\x13\n\x0b\x61\x63\x63\x65ssToken\x18\x01 \x01(\t\"M\n\rTokenResponse\x12\x13\n\x0b\x61\x63\x63\x65ssToken\x18\x01 \x01(\t\x12\x14\n\x0crefreshToken\x18\x02 \x01(\t\x12\x11\n\texpiresIn\x18\x03 \x01(\x03\"0\n\x0cRoleResponse\x12\x0c\n\x04role\x18\x01 \x01(\t\x12\x12\n\nauthorized\x18\x02 \x01(\x08\"+\n\x13RefreshTokenRequest\x12\x14\n\x0crefreshToken\x18\x01 \x01(\t2\xf4\x01\n\x0b\x41uthService\x12,\n\x05Login\x12\x0e.auth.UserAuth\x1a\x13.auth.TokenResponse\x12\x37\n\rValidateToken\x12\x12.auth.TokenRequest\x1a\x12.auth.RoleResponse\x12>\n\x0cRegisterUser\x12\x19.auth.RegisterUserRequest\x1a\x13.auth.TokenResponse\x12>\n\x0cRefreshToken\x12\x19.auth.RefreshTokenRequest\x1a\x13.auth.TokenResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15proto/auth/auth.proto\x12\x04\x61uth\"=\n\x08UserAuth\x12\x10\n\x08username\x18\x01 \x01(\t\x12\r\n\x05\x65mail\x18\x02 \x01(\t\x12\x10\n\x08password\x18\x03 \x01(\t\"H\n\x13RegisterUserRequest\x12\x10\n\x08username\x18\x01 \x01(\t\x12\r\n\x05\x65mail\x18\x02 \x01(\t\x12\x10\n\x08password\x18\x03 \x01(\t\"#\n\x0cTokenRequest\x12\x13\n\x0b\x61\x63\x63\x65ssToken\x18\x01 \x01(\t\"M\n\rTokenResponse\x12\x13\n\x0b\x61\x63\x63\x65ssToken\x18\x01 \x01(\t\x12\x14\n\x0crefreshToken\x18\x02 \x01(\t\x12\x11\n\texpiresIn\x18\x03 \x01(\x03\"0\n\x0cRoleResponse\x12\x0c\n\x04role\x18\x01 \x01(\t\x12\x12\n\nauthorized\x18\x02 \x01(\x08\"+\n\x13RefreshTokenRequest\x12\x14\n\x0crefreshToken\x18\x01 \x01(\t\"4\n\x12SetUserRoleRequest\x12\x10\n\x08username\x18\x01 \x01(\t\x12\x0c\n\x04role\x18\x02 \x01(\t\"5\n\x13SetUserRoleResponse\x12\x10\n\x08username\x18\x01 \x01(\t\x12\x0c\n\x04role\x18\x02 \x01(\t2\xb8\x02\n\x0b\x41uthService\x12,\n\x05Login\x12\x0e.auth.UserAuth\x1a\x13.auth.TokenResponse\x12\x37\n\rValidateToken\x12\x12.auth.TokenRequest\x1a\x12.auth.RoleResponse\x12>\n\x0cRegisterUser\x12\x19.auth.RegisterUserRequest\x1a\x13.auth.TokenResponse\x12>\n\x0cRefreshToken\x12\x19.auth.RefreshTokenRequest\x1a\x13.auth.TokenResponse\x12\x42\n\x0bSetUserRole\x12\x18.auth.SetUserRoleRequest\x1a\x19.auth.SetUserRoleResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -43,6 +43,10 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_ROLERESPONSE']._serialized_end=332
   _globals['_REFRESHTOKENREQUEST']._serialized_start=334
   _globals['_REFRESHTOKENREQUEST']._serialized_end=377
-  _globals['_AUTHSERVICE']._serialized_start=380
-  _globals['_AUTHSERVICE']._serialized_end=624
+  _globals['_SETUSERROLEREQUEST']._serialized_start=379
+  _globals['_SETUSERROLEREQUEST']._serialized_end=431
+  _globals['_SETUSERROLERESPONSE']._serialized_start=433
+  _globals['_SETUSERROLERESPONSE']._serialized_end=486
+  _globals['_AUTHSERVICE']._serialized_start=489
+  _globals['_AUTHSERVICE']._serialized_end=801
 # @@protoc_insertion_point(module_scope)

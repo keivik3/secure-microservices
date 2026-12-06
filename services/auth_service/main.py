@@ -8,6 +8,7 @@
   RegisterUser   — создать пользователя (через service account) + пароль
   ValidateToken  — introspect токена + извлечение роли
   RefreshToken   — обмен refresh-токена на новую пару
+  SetUserRole    — замена прикладной роли пользователя
 
 Переменные окружения:
   PORT                    — порт gRPC (по умолчанию 8081)
@@ -48,6 +49,11 @@ KEYCLOAK_URL = os.getenv("KEYCLOAK_URL", "http://keycloak:8080")
 KEYCLOAK_REALM = os.getenv("KEYCLOAK_REALM", "master")
 KEYCLOAK_CLIENT_ID = os.getenv("KEYCLOAK_CLIENT_ID", "my_app")
 KEYCLOAK_CLIENT_SECRET = os.getenv("KEYCLOAK_CLIENT_SECRET", "")
+APP_ROLES = {
+    "admin": "rail-admin",
+    "operator": "rail-operator",
+    "viewer": "rail-viewer",
+}
 
 REQUESTS = Counter(
     "auth_grpc_requests_total",
@@ -147,6 +153,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 "enabled": True,
             })
             admin.set_user_password(user_id, request.password, temporary=False)
+            admin.assign_realm_roles(user_id, [admin.get_realm_role(APP_ROLES["viewer"])])
         except KeycloakError as e:
             if "exists" in str(e).lower() or "409" in str(e):
                 return _abort(context, grpc.StatusCode.ALREADY_EXISTS,
@@ -172,17 +179,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         if not info.get("active"):
             logger.info("токен неактивен")
             return auth_pb2.RoleResponse(role="guest", authorized=False)
-        # роль берём из realm-ролей пользователя; без ролей — "registered"
-        role = "registered"
-        try:
-            userinfo = openid.userinfo(request.accessToken)
-            roles = (userinfo.get("realm_access") or {}).get("roles") or []
-            if roles:
-                role = roles[0]
-        except KeycloakError:
-            pass  # userinfo не обязателен: active=true уже достаточно
+        roles = set((info.get("realm_access") or {}).get("roles") or [])
+        role = next((name for name, keycloak_role in APP_ROLES.items()
+                     if keycloak_role in roles), "guest")
         logger.info("токен валиден, роль: %s", role)
-        return auth_pb2.RoleResponse(role=role, authorized=True)
+        return auth_pb2.RoleResponse(role=role, authorized=role != "guest")
 
     def RefreshToken(self, request, context):
         if not request.refreshToken:
@@ -199,6 +200,27 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             refreshToken=token.get("refresh_token", ""),
             expiresIn=int(token.get("expires_in", 0)),
         )
+
+    def SetUserRole(self, request, context):
+        if request.role not in APP_ROLES:
+            return _abort(context, grpc.StatusCode.INVALID_ARGUMENT,
+                          f"недопустимая роль: {request.role}")
+        try:
+            admin = _admin()
+            user_id = admin.get_user_id(request.username)
+            if user_id is None:
+                return _abort(context, grpc.StatusCode.NOT_FOUND,
+                              f"пользователь '{request.username}' не найден")
+            current_roles = [role for role in admin.get_realm_roles_of_user(user_id)
+                             if role["name"] in APP_ROLES.values()]
+            if current_roles:
+                admin.delete_realm_roles_of_user(user_id, current_roles)
+            admin.assign_realm_roles(user_id, [admin.get_realm_role(APP_ROLES[request.role])])
+        except KeycloakError as error:
+            return _abort(context, grpc.StatusCode.UNAVAILABLE,
+                          f"ошибка Keycloak: {error}")
+        logger.info("роль пользователя %s изменена на %s", request.username, request.role)
+        return auth_pb2.SetUserRoleResponse(username=request.username, role=request.role)
 
 
 def serve() -> None:

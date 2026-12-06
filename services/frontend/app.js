@@ -17,7 +17,11 @@ const transitions = {
   DONE: [], REJECTED: [], CANCELLED: [],
 };
 
-const state = { tickets: [], selectedId: null };
+const state = {
+  tickets: [], selectedId: null,
+  token: window.sessionStorage.getItem("access_token"),
+  role: window.sessionStorage.getItem("role"),
+};
 const elements = {
   health: document.querySelector("#health"),
   total: document.querySelector("#total"),
@@ -29,16 +33,51 @@ const elements = {
   assignForm: document.querySelector("#assign-form"),
   statusForm: document.querySelector("#status-form"),
   notice: document.querySelector("#notice"),
+  identity: document.querySelector("#identity"),
+  logoutButton: document.querySelector("#logout-button"),
+  authPanel: document.querySelector("#auth-panel"),
+  createPanel: document.querySelector("#create-panel"),
+  ticketsPanel: document.querySelector("#tickets-panel"),
+  deleteButton: document.querySelector("#delete-button"),
 };
 
 async function request(path, options = {}) {
+  const headers = { ...options.headers };
+  if (options.body) headers["Content-Type"] = "application/json";
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
   const response = await fetch(path, {
     ...options,
-    headers: options.body ? { "Content-Type": "application/json", ...options.headers } : options.headers,
+    headers,
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
   return body;
+}
+
+function setSession(session) {
+  state.token = session?.access_token || null;
+  state.role = session?.role || null;
+  if (state.token) {
+    window.sessionStorage.setItem("access_token", state.token);
+    window.sessionStorage.setItem("role", state.role);
+  } else {
+    window.sessionStorage.removeItem("access_token");
+    window.sessionStorage.removeItem("role");
+  }
+  renderAccess();
+}
+
+function renderAccess() {
+  const authenticated = Boolean(state.token && state.role);
+  const canWrite = ["operator", "admin"].includes(state.role);
+  elements.authPanel.hidden = authenticated;
+  elements.ticketsPanel.hidden = !authenticated;
+  elements.createPanel.hidden = !canWrite;
+  elements.identity.hidden = !authenticated;
+  elements.logoutButton.hidden = !authenticated;
+  elements.identity.textContent = authenticated ? `Роль: ${state.role}` : "";
+  elements.deleteButton.hidden = state.role !== "admin";
+  if (!canWrite) elements.actions.hidden = true;
 }
 
 function showNotice(message, error = false) {
@@ -104,7 +143,8 @@ function selectTicket(id) {
 
 function renderActions() {
   const ticket = ticketById(state.selectedId);
-  elements.actions.hidden = !ticket;
+  const canWrite = ["operator", "admin"].includes(state.role);
+  elements.actions.hidden = !ticket || !canWrite;
   if (!ticket) return;
 
   elements.selectedTitle.textContent = `Заявка #${ticket.id} · ${labels.status[ticket.status] || ticket.status}`;
@@ -142,6 +182,39 @@ document.querySelector("#create-form").addEventListener("submit", async (event) 
     await loadTickets();
     showNotice(`Заявка #${ticket.id} создана`);
   } catch (error) { showNotice(error.message, true); }
+});
+
+document.querySelector("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const session = await request("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))),
+    });
+    setSession(session);
+    await loadTickets();
+    showNotice("Вход выполнен");
+  } catch (error) { showNotice(error.message, true); }
+});
+
+document.querySelector("#register-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const session = await request("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))),
+    });
+    setSession(session);
+    await loadTickets();
+    showNotice("Пользователь создан с ролью viewer");
+  } catch (error) { showNotice(error.message, true); }
+});
+
+elements.logoutButton.addEventListener("click", () => {
+  setSession(null);
+  state.tickets = [];
+  state.selectedId = null;
+  renderTickets();
 });
 
 document.querySelector("#filters").addEventListener("submit", async (event) => {
@@ -188,11 +261,16 @@ async function start() {
     await request("/api/health");
     elements.health.textContent = "Система доступна";
     elements.health.classList.add("ok");
-    await loadTickets();
+    if (state.token) {
+      const session = await request("/api/auth/me");
+      state.role = session.role;
+      window.sessionStorage.setItem("role", state.role);
+      await loadTickets();
+    }
+    renderAccess();
   } catch (error) {
-    elements.health.textContent = "Система недоступна";
-    elements.health.classList.add("error");
-    showNotice(error.message, true);
+    setSession(null);
+    elements.health.textContent = "Система доступна, требуется вход";
   }
 }
 

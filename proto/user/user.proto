@@ -18,6 +18,7 @@ message CreateUserResponse {
   int64 id = 1;
   string accessToken = 2;
   int64 expiresIn = 3;
+  string refreshToken = 4;
 }
 
 message GetUserByIDRequest {
@@ -74,9 +75,20 @@ message RoleResponse {
   string role = 1;
 }
 
+message SetUserRoleRequest {
+  string username = 1;
+  string role = 2;
+}
+
+message SetUserRoleResponse {
+  string username = 1;
+  string role = 2;
+}
+
 service UserService {
   rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
   rpc LoginUser(UserLoginRequest) returns (UserLoginResponse);
   rpc ValidateUser(TokenRequest) returns (RoleResponse);
   rpc RefreshUserToken(RefreshUserTokenRequest) returns (RefreshUserTokenResponse);
+  rpc SetUserRole(SetUserRoleRequest) returns (SetUserRoleResponse);
 }
