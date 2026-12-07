@@ -19,6 +19,29 @@ if [ -e "$env_file" ]; then
         printf 'GRAFANA_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> "$env_file"
         echo "Добавлен пароль Grafana в локальный $env_file"
     fi
+    if ! grep -q '^GRAYLOG_PASSWORD=' "$env_file"; then
+        umask 077
+        printf 'GRAYLOG_PASSWORD=%s\n' "$(openssl rand -hex 16)" >> "$env_file"
+        echo "Добавлен пароль Graylog в локальный $env_file"
+    fi
+    graylog_password="$(sed -n 's/^GRAYLOG_PASSWORD=//p' "$env_file")"
+    if ! grep -q '^GRAYLOG_PASSWORD_SECRET=' "$env_file"; then
+        umask 077
+        printf 'GRAYLOG_PASSWORD_SECRET=%s\n' "$(openssl rand -hex 48)" >> "$env_file"
+        echo "Добавлен password secret Graylog в локальный $env_file"
+    fi
+    if ! grep -q '^GRAYLOG_ROOT_PASSWORD_SHA2=' "$env_file"; then
+        umask 077
+        printf 'GRAYLOG_ROOT_PASSWORD_SHA2=%s\n' \
+            "$(printf '%s' "$graylog_password" | openssl dgst -sha256 | awk '{print $NF}')" >> "$env_file"
+        echo "Добавлен хэш пароля Graylog в локальный $env_file"
+    fi
+    if ! grep -q '^OPENSEARCH_INITIAL_ADMIN_PASSWORD=' "$env_file"; then
+        umask 077
+        printf 'OPENSEARCH_INITIAL_ADMIN_PASSWORD=OpenSearch!1%s\n' \
+            "$(openssl rand -hex 12)" >> "$env_file"
+        echo "Добавлен пароль OpenSearch в локальный $env_file"
+    fi
     exit 0
 fi
 
@@ -29,6 +52,9 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+graylog_password="$(openssl rand -hex 16)"
+graylog_password_hash="$(printf '%s' "$graylog_password" | openssl dgst -sha256 | awk '{print $NF}')"
+
 cat > "$tmp_file" <<EOF
 KEYCLOAK_ADMIN_PASSWORD=$(openssl rand -hex 24)
 KEYCLOAK_CLIENT_SECRET=$(openssl rand -hex 24)
@@ -37,6 +63,10 @@ POSTGRES_REPLICATION_PASSWORD=$(openssl rand -hex 24)
 RABBITMQ_PASSWORD=$(openssl rand -hex 24)
 RABBITMQ_ERLANG_COOKIE=$(openssl rand -hex 32)
 GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)
+GRAYLOG_PASSWORD=$graylog_password
+GRAYLOG_PASSWORD_SECRET=$(openssl rand -hex 48)
+GRAYLOG_ROOT_PASSWORD_SHA2=$graylog_password_hash
+OPENSEARCH_INITIAL_ADMIN_PASSWORD=OpenSearch!1$(openssl rand -hex 12)
 EOF
 mv -- "$tmp_file" "$env_file"
 trap - EXIT INT TERM

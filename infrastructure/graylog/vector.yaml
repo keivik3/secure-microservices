@@ -1,0 +1,64 @@
+data_dir: /var/lib/vector
+
+sources:
+  containers:
+    type: docker_logs
+    docker_host: unix:///var/run/docker.sock
+    include_labels:
+      - "com.docker.compose.project=${COMPOSE_PROJECT_NAME}"
+    exclude_containers:
+      - security-log-agent
+
+transforms:
+  normalize:
+    type: remap
+    inputs: [containers]
+    source: |-
+      service = .label."com.docker.compose.service"
+      if is_null(service) {
+        service = .container_name
+      }
+      .service = service
+      .host = .service
+      del(.label)
+      del(.attr)
+      del(.container_created_at)
+      parsed, err = parse_json(.message)
+      if err == null && is_object(parsed) {
+        . = merge(., object!(parsed))
+      }
+      if exists(.level) {
+        .severity = to_string(.level) ?? "unknown"
+        del(.level)
+      }
+
+sinks:
+  graylog:
+    type: socket
+    inputs: [normalize]
+    address: graylog:12201
+    mode: tcp
+    healthcheck:
+      enabled: false
+    framing:
+      method: character_delimited
+      character_delimited:
+        delimiter: "\0"
+    encoding:
+      codec: gelf
+      only_fields:
+        - timestamp
+        - message
+        - host
+        - service
+        - container_name
+        - container_id
+        - image
+        - stream
+        - source_type
+        - severity
+        - logger
+        - security_event
+    buffer:
+      type: memory
+      max_events: 5000
