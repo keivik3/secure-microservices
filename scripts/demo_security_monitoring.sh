@@ -1,0 +1,173 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+. scripts/lib/runtime.sh
+sh scripts/init_env.sh
+set -a
+. ./.env
+set +a
+
+command -v curl >/dev/null 2>&1 || fail "curl не найден"
+command -v python3 >/dev/null 2>&1 || fail "python3 не найден"
+
+if [ "$CONTAINER_ENGINE" = podman ]; then
+    CONTAINER_SOCKET="$(container info --format '{{.Host.RemoteSocket.Path}}')"
+    CONTAINER_SOCKET="${CONTAINER_SOCKET#unix://}"
+    export CONTAINER_SOCKET
+fi
+COMPOSE_PROFILES=security-monitoring
+export COMPOSE_PROFILES
+
+echo "=== 1. Запуск Graylog и сборщика логов ==="
+compose up --build -d >/dev/null
+
+attempt=1
+while [ "$attempt" -le 60 ]; do
+    if curl --max-time 3 -fsS -u "admin:$GRAYLOG_PASSWORD" \
+        -H 'X-Requested-By: security-monitoring-demo' \
+        http://127.0.0.1:9000/api/system/lbstatus >/dev/null 2>&1; then
+        break
+    fi
+    [ "$attempt" -lt 60 ] || fail "Graylog не стал готов за 3 минуты"
+    sleep 3
+    attempt=$((attempt + 1))
+done
+setup_json="$(GRAYLOG_PASSWORD="$GRAYLOG_PASSWORD" python3 scripts/graylog_setup.py)"
+alert_id="$(printf '%s' "$setup_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["alert_definition_id"])')"
+warning_id="$(printf '%s' "$setup_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["warning_definition_id"])')"
+pass "Graylog готов, GELF input и два правила настроены"
+
+echo "=== 2. Экспорт логов всех компонент ==="
+sleep 5
+agent_logs="$(compose logs security-log-agent 2>&1)"
+running="$(container ps \
+    --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+    --format '{{.ID}} {{.Names}}')"
+missing=""
+while read -r container_id container_name; do
+    [ -n "$container_id" ] || continue
+    case "$container_name" in
+        *security-log-agent*) continue ;;
+    esac
+    if ! printf '%s\n' "$agent_logs" | grep -Fq "$container_id"; then
+        missing="$missing $container_name"
+    fi
+done <<EOF
+$running
+EOF
+[ -z "$missing" ] || fail "Vector не подключился к контейнерам: $missing"
+pass "Vector читает stdout/stderr всех запущенных контейнеров проекта"
+
+echo "=== 3. Warning: три неуспешных входа за 30 секунд ==="
+for _attempt in 1 2 3; do
+    compose exec -T api-gateway python -c '
+import json
+import urllib.error
+import urllib.request
+
+request = urllib.request.Request(
+    "http://127.0.0.1:8000/api/auth/login",
+    data=json.dumps({"username": "admin", "password": "definitely-wrong"}).encode(),
+    headers={"Content-Type": "application/json"},
+)
+try:
+    urllib.request.urlopen(request, timeout=10)
+except urllib.error.HTTPError:
+    pass
+' >/dev/null 2>&1 || true
+done
+
+warning_found=0
+attempt=1
+while [ "$attempt" -le 12 ]; do
+    sleep 3
+    events="$(curl --max-time 10 -fsS -u "admin:$GRAYLOG_PASSWORD" \
+        -H 'X-Requested-By: security-monitoring-demo' \
+        -H 'Content-Type: application/json' \
+        -X POST http://127.0.0.1:9000/api/events/search \
+        --data '{"query":"","timerange":{"type":"relative","range":120},"page":1,"per_page":100,"sort_by":"timestamp","sort_direction":"desc"}')"
+    if printf '%s' "$events" | python3 -c '
+import json
+import sys
+
+definition_id = sys.argv[1]
+events = json.load(sys.stdin)["events"]
+raise SystemExit(not any(item["event"]["event_definition_id"] == definition_id for item in events))
+' "$warning_id"; then
+        warning_found=1
+        break
+    fi
+    attempt=$((attempt + 1))
+done
+[ "$warning_found" -eq 1 ] || fail "warning о повторных ошибках входа не создан"
+pass "Graylog создал warning с priority=3"
+
+echo "=== 4. Alert: недоступность второй реплики ==="
+before="$(curl --max-time 5 -fsS http://127.0.0.1:18080/notifications | \
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])')"
+gateway_stopped=0
+restore_gateway() {
+    if [ "$gateway_stopped" -eq 1 ]; then
+        compose start api-gateway-2 >/dev/null 2>&1 || true
+    fi
+}
+trap restore_gateway EXIT INT TERM
+compose stop api-gateway-2 >/dev/null
+gateway_stopped=1
+
+alert_found=0
+attempt=1
+while [ "$attempt" -le 30 ]; do
+    sleep 3
+    after="$(curl --max-time 5 -fsS http://127.0.0.1:18080/notifications | \
+        python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])')"
+    if [ "$after" -gt "$before" ]; then
+        alert_found=1
+        break
+    fi
+    attempt=$((attempt + 1))
+done
+restore_gateway
+[ "$alert_found" -eq 1 ] || fail "alert не доставлен в webhook за 90 секунд"
+
+gateway_id="$(service_container_id api-gateway-2)"
+attempt=1
+while [ "$attempt" -le 30 ]; do
+    health="$(container inspect "$gateway_id" --format '{{.State.Health.Status}}')"
+    [ "$health" = healthy ] && break
+    [ "$attempt" -lt 30 ] || fail "api-gateway-2 не восстановилась: $health"
+    sleep 2
+    attempt=$((attempt + 1))
+done
+gateway_stopped=0
+trap - EXIT INT TERM
+
+events="$(curl --max-time 10 -fsS -u "admin:$GRAYLOG_PASSWORD" \
+    -H 'X-Requested-By: security-monitoring-demo' \
+    -H 'Content-Type: application/json' \
+    -X POST http://127.0.0.1:9000/api/events/search \
+    --data '{"query":"","timerange":{"type":"relative","range":180},"page":1,"per_page":100,"sort_by":"timestamp","sort_direction":"desc"}')"
+printf '%s' "$events" | python3 -c '
+import json
+import sys
+
+definition_id = sys.argv[1]
+events = json.load(sys.stdin)["events"]
+raise SystemExit(not any(item["event"]["event_definition_id"] == definition_id for item in events))
+' "$alert_id" || fail "событие alert не найдено в Graylog"
+pass "Graylog создал alert с priority=5 и доставил webhook; реплика восстановлена"
+
+echo "=== 5. Стабильность стека ==="
+for service in security-opensearch graylog; do
+    container_id="$(service_container_id "$service")"
+    [ -n "$container_id" ] || fail "контейнер $service не найден"
+    state="$(container inspect "$container_id" --format '{{.State.Status}} {{.State.OOMKilled}}')"
+    [ "$state" = "running false" ] || fail "$service: $state"
+done
+pass "Graylog и OpenSearch работают без OOMKill"
+
+echo
+echo "Итог: мониторинг ИБ работает"
+echo "Graylog: http://127.0.0.1:9000/ (user: admin, password: из .env)"
+echo "Webhook: http://127.0.0.1:18080/notifications"

@@ -164,6 +164,151 @@ services:
     networks:
       - monitoring-net
 
+  security-mongodb:
+    image: docker.io/library/mongo:7.0
+    profiles: ["security-monitoring"]
+    volumes:
+      - graylog-mongodb-data:/data/db
+      - graylog-mongodb-config:/data/configdb
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - security-monitoring-net
+
+  security-opensearch:
+    image: docker.io/opensearchproject/opensearch:2.15.0
+    profiles: ["security-monitoring"]
+    environment:
+      OPENSEARCH_JAVA_OPTS: -Xms192m -Xmx192m
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${OPENSEARCH_INITIAL_ADMIN_PASSWORD:?Run sh scripts/init_env.sh}
+      discovery.type: single-node
+      action.auto_create_index: "false"
+      plugins.security.disabled: "true"
+      bootstrap.memory_lock: "false"
+    volumes:
+      - graylog-opensearch-data:/usr/share/opensearch/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+    networks:
+      - security-monitoring-net
+
+  graylog:
+    image: docker.io/graylog/graylog:7.2
+    profiles: ["security-monitoring"]
+    hostname: graylog
+    entrypoint: /usr/bin/tini -- wait-for-it security-opensearch:9200 -- /docker-entrypoint.sh
+    environment:
+      GRAYLOG_NODE_ID_FILE: /usr/share/graylog/data/config/node-id
+      GRAYLOG_HTTP_BIND_ADDRESS: 0.0.0.0:9000
+      GRAYLOG_HTTP_PUBLISH_URI: http://graylog:9000/
+      GRAYLOG_HTTP_EXTERNAL_URI: http://127.0.0.1:9000/
+      GRAYLOG_ELASTICSEARCH_HOSTS: http://security-opensearch:9200
+      GRAYLOG_MONGODB_URI: mongodb://security-mongodb:27017/graylog
+      GRAYLOG_PASSWORD_SECRET: ${GRAYLOG_PASSWORD_SECRET:?Run sh scripts/init_env.sh}
+      GRAYLOG_ROOT_PASSWORD_SHA2: ${GRAYLOG_ROOT_PASSWORD_SHA2:?Run sh scripts/init_env.sh}
+      GRAYLOG_SERVER_JAVA_OPTS: -Xms192m -Xmx192m
+      GRAYLOG_INPUTBUFFER_PROCESSORS: "1"
+      GRAYLOG_PROCESSBUFFER_PROCESSORS: "1"
+      GRAYLOG_OUTPUTBUFFER_PROCESSORS: "1"
+      GRAYLOG_MESSAGE_JOURNAL_MAX_SIZE: 512mb
+    depends_on:
+      security-mongodb:
+        condition: service_healthy
+      security-opensearch:
+        condition: service_healthy
+    volumes:
+      - graylog-data:/usr/share/graylog/data
+    ports:
+      - "127.0.0.1:9000:9000"
+    expose:
+      - "12201"
+    restart: unless-stopped
+    networks:
+      - security-monitoring-net
+
+  security-alert-receiver:
+    build:
+      context: .
+      dockerfile: ./services/api_gateway/Dockerfile
+    profiles: ["security-monitoring"]
+    entrypoint: ["python", "/receiver/alert_receiver.py"]
+    volumes:
+      - ./infrastructure/graylog/alert_receiver.py:/receiver/alert_receiver.py:ro
+    ports:
+      - "127.0.0.1:18080:8080"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks:
+      - security-monitoring-net
+
+  security-log-agent:
+    image: docker.io/timberio/vector:0.49.0-alpine
+    profiles: ["security-monitoring"]
+    user: "0:0"
+    environment:
+      DOCKER_HOST: unix:///var/run/docker.sock
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-secure-microservices}
+    volumes:
+      - ${CONTAINER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock:ro
+      - ./infrastructure/graylog/vector.yaml:/etc/vector/vector.yaml:ro
+    depends_on:
+      graylog:
+        condition: service_started
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /var/lib/vector
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+      - label=disable
+    networks:
+      - security-monitoring-net
+
+  security-probe:
+    build:
+      context: .
+      dockerfile: ./services/api_gateway/Dockerfile
+    profiles: ["security-monitoring"]
+    entrypoint: ["python", "/probe/security_probe.py"]
+    environment:
+      SECURITY_PROBE_TARGETS: api-gateway=api-gateway:8000,api-gateway-2=api-gateway-2:8000,central-server=central-server:50051,repair-service=repair-service:50054,postgres=postgres:5432,redis=redis:6379,rabbitmq=rabbitmq:5672
+      SECURITY_PROBE_INTERVAL: "5"
+    volumes:
+      - ./infrastructure/graylog/security_probe.py:/probe/security_probe.py:ro
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - frontend-net
+      - app-net
+      - data-net
+      - security-monitoring-net
+
   node-exporter:
     image: docker.io/prom/node-exporter:v1.10.0
     command:
@@ -613,11 +758,17 @@ networks:
     driver: bridge
   monitoring-net:
     driver: bridge
+  security-monitoring-net:
+    driver: bridge
 
 volumes:
   pgdata:
   grafana-data:
   waf-tls:
+  graylog-mongodb-data:
+  graylog-mongodb-config:
+  graylog-opensearch-data:
+  graylog-data:
   rabbitmq-ha-master-data:
   rabbitmq-ha-standby-1-data:
   rabbitmq-ha-standby-2-data:

@@ -97,6 +97,42 @@ CONTAINER_ENGINE=podman sh scripts/demo_monitoring.sh
 Скрипт проверяет 14 jobs, обе реплики API Gateway со статусом `UP`, собственные серии и загрузку
 обоих дашбордов в Grafana.
 
+## Мониторинг ИБ
+
+Профиль `security-monitoring` запускает Graylog 7.2, MongoDB, OpenSearch и Vector.
+Vector через read-only socket Docker/Podman автоматически читает `stdout/stderr` всех
+запущенных контейнеров только этого Compose-проекта и отправляет записи в Graylog по
+GELF TCP. Поэтому новые реплики также подключаются без ручного изменения списка
+источников. Доступ к socket даёт агенту возможность читать журналы контейнеров; в
+production его следует запускать на выделенном узле и ограничивать средствами движка.
+
+`scripts/graylog_setup.py` идемпотентно создаёт GELF input и два события:
+
+- `Repeated failed logins` — warning с priority `3`, если за 30 секунд появилось не
+  менее трёх ошибок аутентификации `UNAUTHENTICATED`;
+- `Component unavailable` — alert с priority `5`, если probe обнаружил недоступный
+  компонент. Уведомление отправляется в локальный HTTP receiver. В URL allowlist
+  Graylog добавляется только точный URL receiver, сама SSRF-защита не отключается.
+
+Полная проверка запускает профиль, подтверждает подключение Vector ко всем компонентам,
+создаёт warning тремя ошибками входа, временно останавливает вторую реплику API Gateway,
+проверяет alert и webhook и затем восстанавливает реплику:
+
+```sh
+CONTAINER_ENGINE=docker sh scripts/demo_security_monitoring.sh
+# или (Podman machine должна иметь не менее 4 ГБ памяти)
+CONTAINER_ENGINE=podman sh scripts/demo_security_monitoring.sh
+```
+
+После проверки доступны:
+
+- Graylog: <http://127.0.0.1:9000/>, логин `admin`, пароль `GRAYLOG_PASSWORD` из `.env`;
+- полученные уведомления: <http://127.0.0.1:18080/notifications>.
+
+Порты MongoDB, OpenSearch и GELF наружу не публикуются. Данные Graylog сохраняются в
+именованных volumes; секреты генерируются локально командой `sh scripts/init_env.sh` и
+не коммитятся.
+
 ## Балансировка и нагрузочный тест
 
 Две реплики `api-gateway` обрабатывают HTTP-запросы. Frontend обращается к HAProxy,
