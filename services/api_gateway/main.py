@@ -20,11 +20,12 @@ from proto.repair import repair_pb2 as pb
 from proto.repair import repair_pb2_grpc as pbg
 from proto.user import user_pb2 as user_pb
 from proto.user import user_pb2_grpc as user_pbg
+from services.common.grpc_tls import secure_channel
 
 REPAIR_SERVICE_URL = os.getenv("REPAIR_SERVICE_URL", "repair-service:50054")
 ENABLE_DOCS = os.getenv("ENABLE_DOCS", "false").lower() == "true"
 
-channel = grpc.insecure_channel(REPAIR_SERVICE_URL)
+channel = secure_channel(REPAIR_SERVICE_URL)
 client = pbg.RepairServiceStub(channel)
 user_client = user_pbg.UserServiceStub(channel)
 logger = logging.getLogger("api.gateway")
@@ -213,6 +214,7 @@ def auth_me(role: str = Depends(current_role)):
 
 
 @app.put("/api/admin/users/{username}/role")
+@app.post("/api/admin/users/{username}/role")
 def set_user_role(username: str, body: SetRole, _role: str = Depends(require_roles("admin"))):
     response = grpc_call(user_client.SetUserRole, user_pb.SetUserRoleRequest(
         username=validate_text(username, "username"),
@@ -251,6 +253,28 @@ def list_tickets(
     ))
     return {
         "tickets": [ticket_json(ticket) for ticket in response.tickets],
+        "total": response.total,
+    }
+
+
+@app.get("/api/ticket-cards")
+def list_ticket_cards(
+    status: str = Query(""),
+    priority: str = Query(""),
+    track_section: str = Query("", max_length=200),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    _role: str = Depends(require_roles("viewer", "operator", "admin")),
+):
+    response = grpc_call(client.ListTicketCards, pb.ListTicketsRequest(
+        status=enum_value(pb.Status, status, "status") if status else 0,
+        priority=enum_value(pb.Priority, priority, "priority") if priority else 0,
+        track_section=validate_text(track_section, "track_section") if track_section else "",
+        page=page,
+        page_size=page_size,
+    ))
+    return {
+        "tickets": [MessageToDict(card, preserving_proto_field_name=True) for card in response.cards],
         "total": response.total,
     }
 

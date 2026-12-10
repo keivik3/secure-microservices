@@ -1,18 +1,35 @@
-name: Docker demo
+name: Container demos
 on: [pull_request]
 permissions: {contents: read}
 
 jobs:
-  docker:
+  demo:
+    name: ${{ matrix.engine }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [docker, podman]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: |
-          sh scripts/init_env.sh
-          docker compose config --quiet
+          ENGINE="${{ matrix.engine }}"
           python -m pip install --disable-pip-version-check pip-audit
+          if [ "$ENGINE" = podman ]; then
+            sudo apt-get update
+            sudo apt-get install -y podman
+            python -m pip install --disable-pip-version-check podman-compose
+            export PODMAN_COMPOSE_PROVIDER=podman-compose
+            export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+            export CONTAINER_SOCKET="$XDG_RUNTIME_DIR/podman/podman.sock"
+            mkdir -p "$(dirname "$CONTAINER_SOCKET")"
+            podman system service --time=0 "unix://$CONTAINER_SOCKET" >/tmp/podman-service.log 2>&1 &
+          fi
+          sh scripts/init_env.sh
+          "$ENGINE" compose config --quiet
           for requirements in services/*/requirements.txt; do
             pip-audit -r "$requirements"
           done
-          sh scripts/demo.sh docker
+          python -m unittest discover -s tests -p 'test_*.py'
+          sh scripts/demo.sh "$ENGINE"

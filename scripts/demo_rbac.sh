@@ -27,9 +27,9 @@ import urllib.request
 
 BASE = "http://127.0.0.1:8000"
 
-def request(path, method="GET", data=None, token=None):
+def request(path, method="GET", data=None, token=None, base=BASE):
     body = json.dumps(data).encode() if data is not None else None
-    req = urllib.request.Request(BASE + path, data=body, method=method)
+    req = urllib.request.Request(base + path, data=body, method=method)
     if body is not None:
         req.add_header("Content-Type", "application/json")
     if token:
@@ -38,7 +38,11 @@ def request(path, method="GET", data=None, token=None):
         response = urllib.request.urlopen(req, timeout=25)
         return response.status, json.load(response)
     except urllib.error.HTTPError as error:
-        payload = json.loads(error.read() or b"{}")
+        raw = error.read()
+        try:
+            payload = json.loads(raw or b"{}")
+        except json.JSONDecodeError:
+            payload = {"detail": raw.decode(errors="replace")}
         return error.code, payload
 
 admin_password = __import__("sys").stdin.read()
@@ -72,8 +76,12 @@ status, _ = request("/api/tickets", "POST", {
 assert status == 403, status
 print("[PASS] viewer может читать, но не может создавать")
 
-status, _ = request(f"/api/admin/users/{username}/role", "PUT", {"role": "operator"}, admin_token)
+status, _ = request(
+    f"/api/admin/users/{username}/role", "POST", {"role": "operator"}, admin_token,
+    base="http://waf:8080",
+)
 assert status == 200, status
+print("[PASS] публичный ingress пропускает назначение роли через WAF/frontend/HAProxy")
 status, operator = request("/api/auth/login", "POST", {"username": username, "password": password})
 assert status == 200 and operator["role"] == "operator", (status, operator)
 operator_token = operator["access_token"]

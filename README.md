@@ -19,7 +19,7 @@ HAProxy (round-robin)
    └─► API Gateway 2 (FastAPI) ─┴─ gRPC :50054
                                   ▼
 Repair Service ─┬─► PostgreSQL (заявки)
-                ├─► Redis (кэш ticket:{id}, TTL 5 мин)
+                ├─► Redis (страницы TicketCard, TTL около 1 мин)
                 └─► RabbitMQ (события repair.*)
                              │
                              ▼
@@ -32,6 +32,19 @@ Repair Service ─┬─► PostgreSQL (заявки)
 сеть/СЦБ/переезд), description, priority (LOW..CRITICAL),
 status (NEW → ASSIGNED → IN_PROGRESS → DONE / REJECTED / CANCELLED),
 reporter, crew (бригада), planned_date, created_at, updated_at, comment.
+
+## Redis-кэш
+
+Frontend получает список через отдельную проекцию `TicketCard`. В Redis кэшируются
+страницы таких карточек: `id`, участок, тип дефекта, сокращённое описание, приоритет,
+статус и `updated_at`. Полная `RepairTicket`, `reporter`, комментарии, бригада,
+плановая дата, токены и роли в кэш не попадают. Полные данные всегда читаются из PostgreSQL.
+
+Страница хранится в версионированном JSON envelope с ключом
+`rail-repair:v2:ticket-card-page:g{generation}:{query_hash}`. TTL составляет 60 ± 10 секунд.
+Create/update/assign/delete увеличивают общую generation, поэтому старые страницы сразу
+перестают читаться и удаляются естественно по TTL. Redis защищён паролем, ограничен `64mb` и использует
+`allkeys-lru`; он остаётся необязательным ускорителем, источником истины является PostgreSQL.
 
 ## События брокера (RabbitMQ, exchange repair.events, topic)
 
@@ -54,20 +67,18 @@ scripts/                генерация pb2-кода, тестовые зап
 # Полная демонстрация
 
 ```sh
-sh scripts/init_env.sh
-sh scripts/demo.sh docker
 sh scripts/demo.sh podman
 ```
 
 Проверяются REST API Gateway, балансировка HAProxy, нагрузочный тест, валидация ввода,
-CRUD, SQL-схема, Redis, RabbitMQ, сети, backup/restore и failover.
+CRUD, SQL-схема, Redis, RabbitMQ, сети, backup/restore, failover, технический мониторинг
+и мониторинг ИБ с alert/warning. Docker Engine для демонстрации не требуется.
 
 После запуска <https://localhost:8443/> открывает веб-интерфейс. Для доверия
 локальному CA импортируйте `.tls/ca.crt` в браузер. В интерфейсе можно
 создать заявку, назначить бригаду, изменить статус, отфильтровать и удалить
 заявку в пределах своей роли. Swagger UI: <https://localhost:8443/docs>.
-Если порт `8443` занят, остановите стенд другого движка: `podman compose down` или
-`docker compose down`.
+Внутренние gRPC-вызовы защищены взаимным TLS. Plain HTTP/gRPC наружу не публикуются.
 
 ## Технический мониторинг
 
@@ -77,24 +88,24 @@ CRUD, SQL-схема, Redis, RabbitMQ, сети, backup/restore и failover.
 - собственные HTTP/gRPC/event-метрики `api-gateway`, `central-server`,
   `repair-service`, `auth-service`, `user-service` и `notification-service`;
 - Linux-метрики через Node Exporter;
-- PostgreSQL, Redis и Nginx через профильные экспортёры;
+- PostgreSQL, Redis, frontend Nginx и WAF через профильные экспортёры;
 - встроенные метрики RabbitMQ и Keycloak.
+- метрики Grafana и самого Prometheus.
 
-После `sh scripts/init_env.sh` и `docker compose up --build -d` доступны:
+После `sh scripts/init_env.sh`, `sh scripts/init_tls.sh` и `podman compose up --build -d`
+административные интерфейсы доступны только через TLS gateway:
 
-- Prometheus: <http://127.0.0.1:9091/>;
-- Grafana: <http://127.0.0.1:3000/>, логин `admin`, пароль из
+- Prometheus: <https://127.0.0.1:9444/>;
+- Grafana: <https://127.0.0.1:9443/>, логин `admin`, пароль из
   `GRAFANA_ADMIN_PASSWORD` в локальном `.env`.
 
 Отдельная проверка для защиты (после запуска стенда):
 
 ```sh
-CONTAINER_ENGINE=docker sh scripts/demo_monitoring.sh
-# или
 CONTAINER_ENGINE=podman sh scripts/demo_monitoring.sh
 ```
 
-Скрипт проверяет 14 jobs, обе реплики API Gateway со статусом `UP`, собственные серии и загрузку
+Скрипт проверяет 16 jobs, обе реплики API Gateway со статусом `UP`, собственные серии и загрузку
 обоих дашбордов в Grafana.
 
 ## Мониторинг ИБ
@@ -119,19 +130,21 @@ production его следует запускать на выделенном у
 проверяет alert и webhook и затем восстанавливает реплику:
 
 ```sh
-CONTAINER_ENGINE=docker sh scripts/demo_security_monitoring.sh
-# или (Podman machine должна иметь не менее 4 ГБ памяти)
+# Podman machine должна иметь не менее 4 ГБ памяти
 CONTAINER_ENGINE=podman sh scripts/demo_security_monitoring.sh
 ```
 
 После проверки доступны:
 
-- Graylog: <http://127.0.0.1:9000/>, логин `admin`, пароль `GRAYLOG_PASSWORD` из `.env`;
-- полученные уведомления: <http://127.0.0.1:18080/notifications>.
+- Graylog: <https://127.0.0.1:9447/>, логин `admin`, пароль `GRAYLOG_PASSWORD` из `.env`;
+- полученные уведомления: <https://127.0.0.1:9448/notifications>.
 
 Порты MongoDB, OpenSearch и GELF наружу не публикуются. Данные Graylog сохраняются в
 именованных volumes; секреты генерируются локально командой `sh scripts/init_env.sh` и
-не коммитятся.
+не коммитятся. Файл `.env` нужно резервировать вместе с Graylog volumes: потеря
+`GRAYLOG_PASSWORD_SECRET` делает зашифрованные значения в MongoDB нечитаемыми. Для
+осознанного запуска с новым пустым набором данных задайте, например,
+`SECURITY_DATA_NAMESPACE=graylog-fresh`; прежние volumes при этом не удаляются.
 
 ## Балансировка и нагрузочный тест
 
@@ -143,8 +156,6 @@ CONTAINER_ENGINE=podman sh scripts/demo_security_monitoring.sh
 доля HTTP-ошибок достигла 1%, p95 превысил 1 секунду или какая-либо реплика не получила запросов.
 
 ```sh
-CONTAINER_ENGINE=docker sh scripts/demo_load_balancing.sh
-# или
 CONTAINER_ENGINE=podman sh scripts/demo_load_balancing.sh
 ```
 
@@ -160,8 +171,6 @@ CONTAINER_ENGINE=podman sh scripts/demo_load_balancing.sh
 Процедура проверки после запуска стенда:
 
 ```sh
-CONTAINER_ENGINE=docker sh scripts/demo_waf.sh
-# или
 CONTAINER_ENGINE=podman sh scripts/demo_waf.sh
 ```
 
@@ -199,8 +208,11 @@ CONTAINER_ENGINE=podman sh scripts/demo_acl.sh
 
 ## TLS и ротация сертификатов
 
-`scripts/init_tls.sh` создаёт локальный CA, server certificate с SAN `localhost`/`127.0.0.1` и CRL
-в игнорируемом каталоге `.tls`. Снаружи публикуется только HTTPS-порт `8443`.
+`scripts/init_tls.sh` создаёт локальный CA, внешний сертификат с SAN
+`localhost`/`127.0.0.1`, отдельные server/client certificates для внутреннего mTLS и CRL
+в игнорируемом каталоге `.tls`. Пользовательский ingress публикуется на `8443`,
+административные интерфейсы — на TLS-портах `9443`–`9448`; прежние plain HTTP-порты
+на host не публикуются.
 
 ```sh
 sh scripts/init_tls.sh
@@ -218,10 +230,15 @@ CONTAINER_ENGINE=podman sh scripts/rotate_tls.sh
 шаги должен выполнять корпоративный CA: новый сертификат раскатывается до отзыва старого, а CRL/OCSP
 обновляются у всех клиентов.
 
+## Надёжность и цели обслуживания
+
+Целевые SLO, MTBF, MTTR, RPO/RTO, параметры backup retention и границы учебного
+HA-профиля описаны в [docs/reliability.md](docs/reliability.md). PostgreSQL- и RabbitMQ-клиенты
+в HA-проверке используют один и тот же список endpoints до и после аварии.
+
 Без сборки:
 
 ```sh
-SKIP_BUILD=1 sh scripts/demo.sh docker
 SKIP_BUILD=1 sh scripts/demo.sh podman
 ```
 

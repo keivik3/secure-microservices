@@ -32,12 +32,13 @@ def init_db(retries: int = 10, delay: int = 3) -> None:
             _pool = ThreadedConnectionPool(
                 minconn=1,
                 maxconn=10,
-                host=os.getenv("POSTGRES_HOST", "localhost"),
+                host=os.getenv("POSTGRES_HOSTS", os.getenv("POSTGRES_HOST", "localhost")),
                 port=int(os.getenv("POSTGRES_PORT", "5432")),
                 dbname=os.getenv("POSTGRES_DB", "rail_repair"),
                 user=os.getenv("POSTGRES_USER", "app"),
                 password=os.environ["POSTGRES_PASSWORD"],
                 connect_timeout=3,
+                target_session_attrs="read-write",
             )
             break
         except psycopg2.OperationalError as e:
@@ -100,9 +101,8 @@ def get_ticket(ticket_id: int) -> dict | None:
     return _to_dict(_query("SELECT * FROM tickets WHERE id = %s", (ticket_id,)))
 
 
-def list_tickets(status: str | None, priority: str | None,
-                 track_section: str | None, page: int, page_size: int) -> tuple[list[dict], int]:
-    """Фильтры необязательные; возвращает (страница, всего записей по фильтру)."""
+def _list_filter(status: str | None, priority: str | None,
+                 track_section: str | None) -> tuple[str, list]:
     conditions, params = [], []
     if status:
         conditions.append("status = %s")
@@ -114,6 +114,13 @@ def list_tickets(status: str | None, priority: str | None,
         conditions.append("track_section ILIKE %s")  # подстрока, без учёта регистра
         params.append(f"%{track_section}%")
     where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    return where, params
+
+
+def list_tickets(status: str | None, priority: str | None,
+                 track_section: str | None, page: int, page_size: int) -> tuple[list[dict], int]:
+    """Фильтры необязательные; возвращает (страница, всего записей по фильтру)."""
+    where, params = _list_filter(status, priority, track_section)
 
     total = _query(f"SELECT COUNT(*) AS c FROM tickets {where}", tuple(params))["c"]
     rows = _query(
@@ -122,6 +129,24 @@ def list_tickets(status: str | None, priority: str | None,
         fetch="all",
     )
     return [dict(r) for r in rows], total
+
+
+def list_ticket_cards(status: str | None, priority: str | None,
+                      track_section: str | None, page: int, page_size: int) -> tuple[list[dict], int]:
+    """Возвращает только безопасную проекцию, необходимую списку frontend."""
+    where, params = _list_filter(status, priority, track_section)
+    total = _query(f"SELECT COUNT(*) AS c FROM tickets {where}", tuple(params))["c"]
+    rows = _query(
+        f"""
+        SELECT id, track_section, defect_type, LEFT(description, 240) AS description,
+               priority, status, updated_at
+        FROM tickets {where}
+        ORDER BY id DESC LIMIT %s OFFSET %s
+        """,
+        tuple(params) + (page_size, (page - 1) * page_size),
+        fetch="all",
+    )
+    return [dict(row) for row in rows], total
 
 
 def update_ticket_status(ticket_id: int, status: str, comment: str) -> dict | None:

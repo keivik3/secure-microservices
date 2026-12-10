@@ -74,7 +74,7 @@ wait_rabbit_cluster() {
 
 echo "=== 5.1. PostgreSQL master -> авария -> standby ==="
 cleanup
-ha_compose up -d postgres-ha-master postgres-ha-standby
+ha_compose up -d postgres-ha-master postgres-ha-standby ha-client
 wait_postgres_value postgres-ha-master 'SELECT pg_is_in_recovery()' f || \
     fail "PostgreSQL master не готов"
 wait_postgres_value postgres-ha-standby 'SELECT pg_is_in_recovery()' t || \
@@ -91,9 +91,17 @@ wait_postgres_value postgres-ha-master \
     fail "standby не перешёл в синхронный режим"
 echo "[PASS] standby работает в recovery через активный replication slot и синхронную репликацию"
 
-ha_compose exec -T postgres-ha-master psql -U app -d rail_repair -v ON_ERROR_STOP=1 -c \
-    "INSERT INTO tickets (track_section, defect_type, description, priority, reporter, created_at, updated_at) VALUES ('HA-PRIMARY', 'RAIL', 'До отказа master', 'HIGH', 'ha_demo', 1, 1);" \
-    >/dev/null
+ha_compose exec -T ha-client python -c '
+import os, psycopg2
+c = psycopg2.connect(
+    host="postgres-ha-master,postgres-ha-standby", dbname="rail_repair", user="app",
+    password=os.environ["POSTGRES_PASSWORD"], connect_timeout=3,
+    target_session_attrs="read-write",
+)
+with c, c.cursor() as q:
+    q.execute("INSERT INTO tickets (track_section, defect_type, description, priority, reporter, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s)", ("HA-PRIMARY", "RAIL", "До отказа master", "HIGH", "ha_demo", 1, 1))
+c.close()
+' >/dev/null
 wait_postgres_value postgres-ha-standby \
     "SELECT COUNT(*) FROM tickets WHERE track_section = 'HA-PRIMARY'" 1 || \
     fail "запись master не реплицировалась на standby"
@@ -110,9 +118,17 @@ ha_compose exec -T -u postgres postgres-ha-standby \
     pg_ctl -D /var/lib/postgresql/data promote -w >/dev/null
 wait_postgres_value postgres-ha-standby 'SELECT pg_is_in_recovery()' f || \
     fail "standby не переключился в режим master"
-ha_compose exec -T postgres-ha-standby psql -U app -d rail_repair -v ON_ERROR_STOP=1 -c \
-    "INSERT INTO tickets (track_section, defect_type, description, priority, reporter, created_at, updated_at) VALUES ('HA-AFTER-FAILOVER', 'RAIL', 'После переключения', 'CRITICAL', 'ha_demo', 2, 2);" \
-    >/dev/null
+ha_compose exec -T ha-client python -c '
+import os, psycopg2
+c = psycopg2.connect(
+    host="postgres-ha-master,postgres-ha-standby", dbname="rail_repair", user="app",
+    password=os.environ["POSTGRES_PASSWORD"], connect_timeout=3,
+    target_session_attrs="read-write",
+)
+with c, c.cursor() as q:
+    q.execute("INSERT INTO tickets (track_section, defect_type, description, priority, reporter, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s)", ("HA-AFTER-FAILOVER", "RAIL", "После переключения", "CRITICAL", "ha_demo", 2, 2))
+c.close()
+' >/dev/null
 wait_postgres_value postgres-ha-standby \
     "SELECT COUNT(*) FROM tickets WHERE track_section IN ('HA-PRIMARY', 'HA-AFTER-FAILOVER')" 2 || \
     fail "новый master не сохранил данные после failover"
@@ -131,9 +147,20 @@ echo "[PASS] три узла RabbitMQ объединены в кластер"
 ha_compose exec -T ha-client python -c '
 import pika
 import os
-p = pika.ConnectionParameters("rabbitmq-ha-master", credentials=pika.PlainCredentials(
-    os.environ["RABBITMQ_USER"], os.environ["RABBITMQ_PASSWORD"]))
-c = pika.BlockingConnection(p); ch = c.channel(); ch.confirm_delivery()
+credentials = pika.PlainCredentials(os.environ["RABBITMQ_USER"], os.environ["RABBITMQ_PASSWORD"])
+params = [pika.ConnectionParameters(
+    host, credentials=credentials, socket_timeout=2, stack_timeout=5,
+    connection_attempts=1, retry_delay=0,
+) for host in ("rabbitmq-ha-master", "rabbitmq-ha-standby-1", "rabbitmq-ha-standby-2")]
+def connect():
+    error = None
+    for p in params:
+        try:
+            return pika.BlockingConnection(p)
+        except (OSError, pika.exceptions.AMQPError) as exc:
+            error = exc
+    raise error
+c = connect(); ch = c.channel(); ch.confirm_delivery()
 ch.queue_declare(queue="ha.demo", durable=True, arguments={
     "x-queue-type": "quorum",
     "x-quorum-initial-group-size": 3,
@@ -143,13 +170,30 @@ ch.basic_publish(exchange="", routing_key="ha.demo", body=b"before-failover", ma
                  properties=pika.BasicProperties(delivery_mode=2))
 c.close()
 ' >/dev/null
-ha_compose exec -T rabbitmq-ha-master rabbitmqctl list_queues name type durable messages
-echo "[PASS] persistent-сообщение записано в quorum queue"
-
-rabbit_master_id="$(service_container_id rabbitmq-ha-master)"
-[ -n "$rabbit_master_id" ] || fail "не найден контейнер RabbitMQ master"
-echo "Аварийно завершаем RabbitMQ leader: $rabbit_master_id"
-container kill "$rabbit_master_id" >/dev/null
+rabbit_state=""
+attempt=1
+while [ "$attempt" -le 20 ]; do
+    rabbit_state="$(ha_compose exec -T rabbitmq-ha-master \
+        rabbitmqctl list_queues name messages leader --no-table-headers 2>/dev/null | \
+        awk '$1 == "ha.demo" {print $2 " " $3}')"
+    [ "${rabbit_state%% *}" = 1 ] && break
+    sleep 1
+    attempt=$((attempt + 1))
+done
+[ "${rabbit_state%% *}" = 1 ] || fail "persistent-сообщение не появилось в quorum queue: $rabbit_state"
+rabbit_leader="${rabbit_state#* }"
+leader_service="${rabbit_leader#rabbit@}"
+rabbit_leader_id="$(service_container_id "$leader_service")"
+[ -n "$rabbit_leader_id" ] || fail "не найден контейнер RabbitMQ leader $rabbit_leader"
+for candidate in rabbitmq-ha-master rabbitmq-ha-standby-1 rabbitmq-ha-standby-2; do
+    if [ "$candidate" != "$leader_service" ]; then
+        survivor_service="$candidate"
+        break
+    fi
+done
+echo "[PASS] persistent-сообщение записано в quorum queue; leader=$rabbit_leader"
+echo "Аварийно завершаем RabbitMQ leader: $rabbit_leader_id"
+container kill "$rabbit_leader_id" >/dev/null
 
 rabbit_ok=0
 attempt=1
@@ -157,9 +201,20 @@ while [ "$attempt" -le 30 ]; do
     if ha_compose exec -T ha-client python -c '
 import pika
 import os
-p = pika.ConnectionParameters("rabbitmq-ha-standby-1", credentials=pika.PlainCredentials(
-    os.environ["RABBITMQ_USER"], os.environ["RABBITMQ_PASSWORD"]))
-c = pika.BlockingConnection(p); ch = c.channel(); ch.confirm_delivery()
+credentials = pika.PlainCredentials(os.environ["RABBITMQ_USER"], os.environ["RABBITMQ_PASSWORD"])
+params = [pika.ConnectionParameters(
+    host, credentials=credentials, socket_timeout=2, stack_timeout=5,
+    connection_attempts=1, retry_delay=0,
+) for host in ("rabbitmq-ha-master", "rabbitmq-ha-standby-1", "rabbitmq-ha-standby-2")]
+def connect():
+    error = None
+    for p in params:
+        try:
+            return pika.BlockingConnection(p)
+        except (OSError, pika.exceptions.AMQPError) as exc:
+            error = exc
+    raise error
+c = connect(); ch = c.channel(); ch.confirm_delivery()
 method, props, body = ch.basic_get("ha.demo", auto_ack=False)
 assert method is not None and body == b"before-failover"
 ch.basic_ack(method.delivery_tag)
@@ -176,7 +231,7 @@ c.close()
     attempt=$((attempt + 1))
 done
 [ "$rabbit_ok" = "1" ] || fail "RabbitMQ standby не принял нагрузку после падения leader"
-ha_compose exec -T rabbitmq-ha-standby-1 rabbitmqctl cluster_status
+ha_compose exec -T "$survivor_service" rabbitmqctl cluster_status
 echo "[PASS] leader упал, quorum queue сохранила старое сообщение, standby принимает новые"
 
 cleanup

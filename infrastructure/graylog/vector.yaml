@@ -27,6 +27,10 @@ transforms:
       if err == null && is_object(parsed) {
         . = merge(., object!(parsed))
       }
+      .message = to_string(.message) ?? ""
+      if is_empty(.message) {
+        .message = to_string(.msg) ?? "(empty container log)"
+      }
       if exists(.level) {
         .severity = to_string(.level) ?? "unknown"
         del(.level)

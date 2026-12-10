@@ -33,6 +33,7 @@ sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen
 from proto.auth import auth_pb2 as auth_pb
 from proto.auth import auth_pb2_grpc as auth_pbg
 from proto.user import user_pb2, user_pb2_grpc
+from services.common.grpc_tls import add_secure_port, secure_channel
 
 logging.basicConfig(
     level=logging.INFO,
@@ -157,7 +158,7 @@ class UserService(user_pb2_grpc.UserServiceServicer):
 
 
 def serve() -> None:
-    channel = grpc.insecure_channel(AUTH_SERVICE_URL)  # mTLS — на этапе сертификатов
+    channel = secure_channel(AUTH_SERVICE_URL)
     auth_client = auth_pbg.AuthServiceStub(channel)
 
     server = grpc.server(
@@ -172,7 +173,7 @@ def serve() -> None:
         ),
         server,
     )
-    server.add_insecure_port(f"[::]:{PORT}")
+    add_secure_port(server, f"[::]:{PORT}")
     logger.info("user-service: gRPC на :%d, auth-service: %s", PORT, AUTH_SERVICE_URL)
     start_http_server(METRICS_PORT)
     logger.info("метрики Prometheus на :%d/metrics", METRICS_PORT)

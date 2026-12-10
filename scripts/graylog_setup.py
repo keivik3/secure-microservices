@@ -2,12 +2,16 @@
 import base64
 import json
 import os
+import ssl
+import time
 import urllib.error
 import urllib.request
 
 
-BASE_URL = os.getenv("GRAYLOG_URL", "http://127.0.0.1:9000/api")
+BASE_URL = os.getenv("GRAYLOG_URL", "https://127.0.0.1:9447/api")
 PASSWORD = os.environ["GRAYLOG_PASSWORD"]
+CA_FILE = os.getenv("GRAYLOG_CA_FILE", ".tls/ca.crt")
+SSL_CONTEXT = ssl.create_default_context(cafile=CA_FILE) if CA_FILE else None
 ALL_MESSAGES = "000000000000000000000001"
 ALL_EVENTS = "000000000000000000000002"
 
@@ -21,13 +25,19 @@ def request(path, method="GET", payload=None):
     req.add_header("X-Requested-By", "security-monitoring-setup")
     if body is not None:
         req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=30) as response:
-            data = response.read()
-            return json.loads(data) if data else {}
-    except urllib.error.HTTPError as error:
-        details = error.read().decode(errors="replace")
-        raise RuntimeError(f"{method} {path}: HTTP {error.code}: {details}") from error
+    for attempt in range(10):
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=SSL_CONTEXT) as response:
+                data = response.read()
+                return json.loads(data) if data else {}
+        except urllib.error.HTTPError as error:
+            details = error.read().decode(errors="replace")
+            if error.code not in {502, 503, 504} or attempt == 9:
+                raise RuntimeError(f"{method} {path}: HTTP {error.code}: {details}") from error
+        except urllib.error.URLError:
+            if attempt == 9:
+                raise
+        time.sleep(2)
 
 
 def find(items, title):

@@ -8,17 +8,15 @@ set -a
 set +a
 
 command -v curl >/dev/null 2>&1 || fail "curl не найден"
-APP_NETWORK="${APP_NETWORK:-${COMPOSE_PROJECT_NAME}_app-net}"
-GRPCURL_IMAGE="${GRPCURL_IMAGE:-docker.io/fullstorydev/grpcurl:latest}"
-
 echo "=== 1. Генерация метрик приложения ==="
 compose exec -T api-gateway python -c '
 import urllib.request
 urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=5).read()
 ' >/dev/null
-container run --rm --network "$APP_NETWORK" "$GRPCURL_IMAGE" -plaintext \
-    -d '{"page":1,"page_size":1}' \
-    central-server:50051 repair.RepairService/ListTickets >/dev/null
+compose exec -T api-gateway python -c '
+from main import client, pb
+client.ListTickets(pb.ListTicketsRequest(page=1, page_size=1), timeout=10)
+' >/dev/null
 pass "REST и gRPC запрос выполнены"
 
 echo "=== 2. Prometheus targets ==="
@@ -34,8 +32,8 @@ payload = json.load(urllib.request.urlopen(
 targets = payload["data"]["activeTargets"]
 expected = {
     "api-gateway", "auth-service", "central-server", "haproxy", "keycloak", "linux",
-    "nginx", "notification-service", "postgresql", "prometheus", "rabbitmq",
-    "redis", "repair-service", "user-service",
+    "grafana", "nginx", "notification-service", "postgresql", "prometheus", "rabbitmq",
+    "redis", "repair-service", "user-service", "waf",
 }
 states = {target["labels"]["job"]: target["health"] for target in targets}
 missing = expected - states.keys()
@@ -57,7 +55,7 @@ print("UP: " + ", ".join(sorted(expected)))
     sleep 2
     attempt=$((attempt + 1))
 done
-pass "14 jobs и обе реплики API Gateway доступны"
+pass "16 jobs и обе реплики API Gateway доступны"
 
 echo "=== 3. Собственные метрики ==="
 attempt=1
@@ -91,19 +89,19 @@ pass "метрики API Gateway, Central, Repair и Notification Service соб
 echo "=== 4. Grafana provisioning ==="
 attempt=1
 while [ "$attempt" -le 30 ]; do
-    if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+    if curl --cacert .tls/ca.crt -fsS https://127.0.0.1:9443/api/health >/dev/null 2>&1; then
         break
     fi
     [ "$attempt" -lt 30 ] || fail "Grafana не готова"
     sleep 2
     attempt=$((attempt + 1))
 done
-dashboards="$(curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" http://127.0.0.1:3000/api/search)"
+dashboards="$(curl --cacert .tls/ca.crt -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" https://127.0.0.1:9443/api/search)"
 printf '%s' "$dashboards" | grep -q 'rail-repair-app' || fail "нет дашборда приложения"
 printf '%s' "$dashboards" | grep -q 'rail-repair-infra' || fail "нет дашборда инфраструктуры"
 pass "источник данных и два дашборда загружены"
 
 echo
 echo "Итог: технический мониторинг работает"
-echo "Prometheus: http://127.0.0.1:9091/"
-echo "Grafana:    http://127.0.0.1:3000/ (user: admin, password: из .env)"
+echo "Prometheus: https://127.0.0.1:9444/"
+echo "Grafana:    https://127.0.0.1:9443/ (user: admin, password: из .env)"
