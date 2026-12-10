@@ -13,8 +13,8 @@ APP_NETWORK="${APP_NETWORK:-${COMPOSE_PROJECT_NAME}_app-net}"
 gateway_token=""
 
 grpc() {
-    container run --rm --network "$APP_NETWORK" "$GRPCURL_IMAGE" \
-        -plaintext "$@"
+    container run --rm --network "$APP_NETWORK" -v "$PWD/.tls:/tls:ro" "$GRPCURL_IMAGE" \
+        -cacert /tls/ca.crt -cert /tls/client.crt -key /tls/client.key "$@"
 }
 
 gateway() {

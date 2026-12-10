@@ -23,6 +23,7 @@ import events
 from grpc_reflection.v1alpha import reflection
 from handler import RepairService
 from proto.repair import repair_pb2, repair_pb2_grpc
+from services.common.grpc_tls import add_secure_port
 
 logging.basicConfig(
     level=logging.INFO,
@@ -55,7 +56,7 @@ def serve() -> None:
             server,
         )
 
-    server.add_insecure_port(f"[::]:{PORT}")
+    add_secure_port(server, f"[::]:{PORT}")
     logger.info("repair-service: gRPC на :%d", PORT)
 
     server.start()

@@ -32,12 +32,13 @@ def init_db(retries: int = 10, delay: int = 3) -> None:
             _pool = ThreadedConnectionPool(
                 minconn=1,
                 maxconn=10,
-                host=os.getenv("POSTGRES_HOST", "localhost"),
+                host=os.getenv("POSTGRES_HOSTS", os.getenv("POSTGRES_HOST", "localhost")),
                 port=int(os.getenv("POSTGRES_PORT", "5432")),
                 dbname=os.getenv("POSTGRES_DB", "rail_repair"),
                 user=os.getenv("POSTGRES_USER", "app"),
                 password=os.environ["POSTGRES_PASSWORD"],
                 connect_timeout=3,
+                target_session_attrs="read-write",
             )
             break
         except psycopg2.OperationalError as e:

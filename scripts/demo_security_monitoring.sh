@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 
 . scripts/lib/runtime.sh
 sh scripts/init_env.sh
+sh scripts/init_tls.sh
 set -a
 . ./.env
 set +a
@@ -20,23 +21,51 @@ COMPOSE_PROFILES=security-monitoring
 export COMPOSE_PROFILES
 
 echo "=== 1. Запуск Graylog и сборщика логов ==="
-compose up --build -d >/dev/null
+security_services="security-mongodb security-opensearch graylog security-alert-receiver security-log-agent security-probe security-management-gateway"
+running_services="$(container ps \
+    --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+    --format '{{.Label "com.docker.compose.service"}}')"
+all_running=1
+for service in $security_services; do
+    if ! printf '%s\n' "$running_services" | grep -Fxq "$service"; then
+        all_running=0
+        break
+    fi
+done
+if [ "$all_running" -eq 0 ]; then
+    compose up --build -d $security_services >/dev/null
+fi
 
 attempt=1
 while [ "$attempt" -le 60 ]; do
     if curl --max-time 3 -fsS -u "admin:$GRAYLOG_PASSWORD" \
         -H 'X-Requested-By: security-monitoring-demo' \
-        http://127.0.0.1:9000/api/system/lbstatus >/dev/null 2>&1; then
+        --cacert .tls/ca.crt https://127.0.0.1:9447/api/system/lbstatus >/dev/null 2>&1; then
         break
     fi
     [ "$attempt" -lt 60 ] || fail "Graylog не стал готов за 3 минуты"
     sleep 3
     attempt=$((attempt + 1))
 done
-setup_json="$(GRAYLOG_PASSWORD="$GRAYLOG_PASSWORD" python3 scripts/graylog_setup.py)"
+setup_json="$(GRAYLOG_PASSWORD="$GRAYLOG_PASSWORD" \
+    GRAYLOG_URL=https://127.0.0.1:9447/api GRAYLOG_CA_FILE=.tls/ca.crt \
+    python3 scripts/graylog_setup.py)"
 alert_id="$(printf '%s' "$setup_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["alert_definition_id"])')"
 warning_id="$(printf '%s' "$setup_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["warning_definition_id"])')"
 pass "Graylog готов, GELF input и два правила настроены"
+
+# На первом запуске Vector может стартовать раньше создания GELF input. Перезапуск
+# после ensure_input гарантирует готовый sink и не полагается на backoff таймер.
+compose restart security-log-agent >/dev/null
+attempt=1
+while [ "$attempt" -le 20 ]; do
+    if compose logs security-log-agent 2>&1 | grep -q 'Vector has started'; then
+        break
+    fi
+    [ "$attempt" -lt 20 ] || fail "Vector не перезапустился после создания GELF input"
+    sleep 1
+    attempt=$((attempt + 1))
+done
 
 echo "=== 2. Экспорт логов всех компонент ==="
 sleep 5
@@ -85,7 +114,7 @@ while [ "$attempt" -le 12 ]; do
     events="$(curl --max-time 10 -fsS -u "admin:$GRAYLOG_PASSWORD" \
         -H 'X-Requested-By: security-monitoring-demo' \
         -H 'Content-Type: application/json' \
-        -X POST http://127.0.0.1:9000/api/events/search \
+        --cacert .tls/ca.crt -X POST https://127.0.0.1:9447/api/events/search \
         --data '{"query":"","timerange":{"type":"relative","range":120},"page":1,"per_page":100,"sort_by":"timestamp","sort_direction":"desc"}')"
     if printf '%s' "$events" | python3 -c '
 import json
@@ -104,7 +133,7 @@ done
 pass "Graylog создал warning с priority=3"
 
 echo "=== 4. Alert: недоступность второй реплики ==="
-before="$(curl --max-time 5 -fsS http://127.0.0.1:18080/notifications | \
+before="$(curl --max-time 5 --cacert .tls/ca.crt -fsS https://127.0.0.1:9448/notifications | \
     python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])')"
 gateway_stopped=0
 restore_gateway() {
@@ -120,7 +149,7 @@ alert_found=0
 attempt=1
 while [ "$attempt" -le 30 ]; do
     sleep 3
-    after="$(curl --max-time 5 -fsS http://127.0.0.1:18080/notifications | \
+    after="$(curl --max-time 5 --cacert .tls/ca.crt -fsS https://127.0.0.1:9448/notifications | \
         python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])')"
     if [ "$after" -gt "$before" ]; then
         alert_found=1
@@ -146,7 +175,7 @@ trap - EXIT INT TERM
 events="$(curl --max-time 10 -fsS -u "admin:$GRAYLOG_PASSWORD" \
     -H 'X-Requested-By: security-monitoring-demo' \
     -H 'Content-Type: application/json' \
-    -X POST http://127.0.0.1:9000/api/events/search \
+    --cacert .tls/ca.crt -X POST https://127.0.0.1:9447/api/events/search \
     --data '{"query":"","timerange":{"type":"relative","range":180},"page":1,"per_page":100,"sort_by":"timestamp","sort_direction":"desc"}')"
 printf '%s' "$events" | python3 -c '
 import json
@@ -169,5 +198,5 @@ pass "Graylog и OpenSearch работают без OOMKill"
 
 echo
 echo "Итог: мониторинг ИБ работает"
-echo "Graylog: http://127.0.0.1:9000/ (user: admin, password: из .env)"
-echo "Webhook: http://127.0.0.1:18080/notifications"
+echo "Graylog: https://127.0.0.1:9447/ (user: admin, password: из .env)"
+echo "Webhook: https://127.0.0.1:9448/notifications"

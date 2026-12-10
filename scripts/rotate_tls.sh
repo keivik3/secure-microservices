@@ -17,10 +17,12 @@ sh scripts/init_tls.sh >/dev/null
 
 if [ "${RESTART_WAF:-1}" = 1 ]; then
     . scripts/lib/runtime.sh
-    compose run --rm tls-loader >/dev/null
     waf_container="$(service_container_id waf)"
     [ -n "$waf_container" ] || fail "контейнер WAF не запущен"
+    management_container="$(service_container_id management-gateway)"
+    [ -n "$management_container" ] || fail "контейнер management-gateway не запущен"
     container kill --signal HUP "$waf_container" >/dev/null
+    container kill --signal HUP "$management_container" >/dev/null
     expected_serial="$(openssl x509 -in "$tls_dir/server.crt" -noout -serial | cut -d= -f2)"
     attempt=1
     while [ "$attempt" -le 30 ]; do
@@ -30,12 +32,14 @@ if [ "${RESTART_WAF:-1}" = 1 ]; then
         )"
         if [ "$served_serial" = "$expected_serial" ] && \
             curl --cacert "$tls_dir/ca.crt" -fsS \
-                https://localhost:8443/healthz >/dev/null 2>&1; then
+                https://localhost:8443/healthz >/dev/null 2>&1 && \
+            curl --cacert "$tls_dir/ca.crt" -fsS \
+                https://127.0.0.1:9444/-/ready >/dev/null 2>&1; then
             break
         fi
         [ "$attempt" -lt 30 ] || {
             compose logs waf >&2 || true
-            echo "[FAIL] WAF не поднялся с новым сертификатом" >&2
+            echo "[FAIL] TLS gateways не поднялись с новым сертификатом" >&2
             exit 1
         }
         sleep 1

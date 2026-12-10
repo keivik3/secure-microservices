@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-CONTAINER_ENGINE="${1:-${CONTAINER_ENGINE:-docker}}"
+CONTAINER_ENGINE="${1:-${CONTAINER_ENGINE:-podman}}"
 export CONTAINER_ENGINE
 sh scripts/init_env.sh
 sh scripts/init_tls.sh
@@ -88,7 +88,12 @@ wait_waf() {
     return 1
 }
 
-echo "=== 1/13. Сборка и запуск ==="
+sync_grafana_password() {
+    compose exec -T grafana grafana cli admin reset-admin-password \
+        "$GRAFANA_ADMIN_PASSWORD" >/dev/null
+}
+
+echo "=== 1/14. Сборка и запуск ==="
 sync_existing_postgres_password
 if [ "${SKIP_BUILD:-0}" = "1" ]; then
     compose up -d
@@ -99,43 +104,47 @@ wait_repair_service
 wait_api_gateway
 wait_frontend
 wait_waf
+sync_grafana_password
 sh scripts/keycloak-setup.sh
 compose ps
 
-echo "=== 2/13. Продуктовый сценарий и SQL-схема ==="
+echo "=== 2/14. Продуктовый сценарий и SQL-схема ==="
 sh scripts/demo_product.sh
 
-echo "=== 3/13. RBAC ==="
+echo "=== 3/14. RBAC ==="
 sh scripts/demo_rbac.sh
 
-echo "=== 4/13. Технический мониторинг ==="
+echo "=== 4/14. Технический мониторинг ==="
 sh scripts/demo_monitoring.sh
 
-echo "=== 5/13. WAF ==="
+echo "=== 5/14. WAF ==="
 sh scripts/demo_waf.sh
 
-echo "=== 6/13. ACL ==="
+echo "=== 6/14. ACL ==="
 sh scripts/demo_acl.sh
 
-echo "=== 7/13. TLS ==="
+echo "=== 7/14. TLS ==="
 sh scripts/demo_tls.sh
 
-echo "=== 8/13. Балансировка и нагрузочное тестирование ==="
+echo "=== 8/14. Балансировка и нагрузочное тестирование ==="
 sh scripts/demo_load_balancing.sh
 
-echo "=== 9/13. Сетевая сегментация ==="
+echo "=== 9/14. Сетевая сегментация ==="
 sh scripts/check_network.sh
 
-echo "=== 10/13. Ошибка при запрете необходимой связи ==="
+echo "=== 10/14. Ошибка при запрете необходимой связи ==="
 sh scripts/demo_network_failure.sh
 
-echo "=== 11/13. Бэкап и восстановление ==="
+echo "=== 11/14. Бэкап и восстановление ==="
 sh scripts/demo_backup_restore.sh
 
-echo "=== 12/13. Failover PostgreSQL и RabbitMQ ==="
+echo "=== 12/14. Failover PostgreSQL и RabbitMQ ==="
 sh scripts/demo_ha.sh
 
-echo "=== 13/13. Итог ==="
+echo "=== 13/14. Мониторинг ИБ ==="
+sh scripts/demo_security_monitoring.sh
+
+echo "=== 14/14. Итог ==="
 echo "[PASS] frontend доступен через WAF и TLS на https://localhost:8443/"
 echo "[PASS] REST API Gateway, gRPC и продуктовый CRUD"
 echo "[PASS] SQL-файл и применённая схема PostgreSQL"
@@ -147,4 +156,5 @@ echo "[PASS] HAProxy распределяет k6-нагрузку между д�
 echo "[PASS] разрешённые, запрещённые связи и контролируемый сетевой отказ"
 echo "[PASS] backup/restore во временную БД"
 echo "[PASS] PostgreSQL master -> standby и RabbitMQ leader -> standby"
+echo "[PASS] Graylog, экспорт логов, alert и warning"
 echo "ИТОГ: полная демонстрация прошла успешно"

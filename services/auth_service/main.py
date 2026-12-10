@@ -36,6 +36,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen")))
 
 from proto.auth import auth_pb2, auth_pb2_grpc
+from services.common.grpc_tls import add_secure_port
 
 logging.basicConfig(
     level=logging.INFO,
@@ -236,7 +237,7 @@ def serve() -> None:
         ),
         server,
     )
-    server.add_insecure_port(f"[::]:{PORT}")  # mTLS добавим на этапе сертификатов
+    add_secure_port(server, f"[::]:{PORT}")
     logger.info("auth-service: gRPC на :%d, Keycloak: %s (realm %s)",
                 PORT, KEYCLOAK_URL, KEYCLOAK_REALM)
     start_http_server(METRICS_PORT)

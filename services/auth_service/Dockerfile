@@ -4,12 +4,17 @@ WORKDIR /app
 
 COPY services/auth_service/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+RUN useradd --system --uid 10001 --no-create-home app
 
 COPY gen/ ./gen/
+COPY services/common/ ./services/common/
 COPY services/auth_service/ ./services/auth_service/
 
 WORKDIR /app/services/auth_service
-ENV GEN_PATH=/app/gen
+ENV GEN_PATH=/app/gen \
+    PYTHONPATH=/app \
+    PYTHONDONTWRITEBYTECODE=1
+USER app
 
 EXPOSE 8081
 CMD ["python", "main.py"]

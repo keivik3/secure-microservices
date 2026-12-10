@@ -55,6 +55,14 @@ scrape_configs:
     static_configs:
       - targets: [nginx-exporter:9113]
 
+  - job_name: waf
+    static_configs:
+      - targets: [waf-exporter:9113]
+
+  - job_name: grafana
+    static_configs:
+      - targets: [grafana:3000]
+
   - job_name: keycloak
     metrics_path: /metrics
     static_configs:

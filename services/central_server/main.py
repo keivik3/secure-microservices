@@ -39,6 +39,7 @@ sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen
 
 from proto.repair import repair_pb2_grpc
 from proto.user import user_pb2_grpc
+from services.common.grpc_tls import add_secure_port, secure_channel
 
 logging.basicConfig(
     level=logging.INFO,
@@ -183,8 +184,8 @@ def serve() -> None:
         rate=float(os.getenv("RATE_LIMIT_RPS", "5")),
         burst=int(os.getenv("RATE_LIMIT_BURST", "5")),
     )
-    repair_stub = repair_pb2_grpc.RepairServiceStub(grpc.insecure_channel(REPAIR_SERVICE_URL))
-    user_stub = user_pb2_grpc.UserServiceStub(grpc.insecure_channel(USER_SERVICE_URL))
+    repair_stub = repair_pb2_grpc.RepairServiceStub(secure_channel(REPAIR_SERVICE_URL))
+    user_stub = user_pb2_grpc.UserServiceStub(secure_channel(USER_SERVICE_URL))
 
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=20),
@@ -202,7 +203,7 @@ def serve() -> None:
         ),
         server,
     )
-    server.add_insecure_port(f"[::]:{PORT}")  # mTLS — на этапе сертификатов
+    add_secure_port(server, f"[::]:{PORT}")
     logger.info("central-server: gRPC на :%d (limit %s rps), repair=%s, user=%s",
                 PORT, os.getenv("RATE_LIMIT_RPS", "5"), REPAIR_SERVICE_URL, USER_SERVICE_URL)
 

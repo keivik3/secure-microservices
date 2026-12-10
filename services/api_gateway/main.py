@@ -20,11 +20,12 @@ from proto.repair import repair_pb2 as pb
 from proto.repair import repair_pb2_grpc as pbg
 from proto.user import user_pb2 as user_pb
 from proto.user import user_pb2_grpc as user_pbg
+from services.common.grpc_tls import secure_channel
 
 REPAIR_SERVICE_URL = os.getenv("REPAIR_SERVICE_URL", "repair-service:50054")
 ENABLE_DOCS = os.getenv("ENABLE_DOCS", "false").lower() == "true"
 
-channel = grpc.insecure_channel(REPAIR_SERVICE_URL)
+channel = secure_channel(REPAIR_SERVICE_URL)
 client = pbg.RepairServiceStub(channel)
 user_client = user_pbg.UserServiceStub(channel)
 logger = logging.getLogger("api.gateway")
@@ -213,6 +214,7 @@ def auth_me(role: str = Depends(current_role)):
 
 
 @app.put("/api/admin/users/{username}/role")
+@app.post("/api/admin/users/{username}/role")
 def set_user_role(username: str, body: SetRole, _role: str = Depends(require_roles("admin"))):
     response = grpc_call(user_client.SetUserRole, user_pb.SetUserRoleRequest(
         username=validate_text(username, "username"),

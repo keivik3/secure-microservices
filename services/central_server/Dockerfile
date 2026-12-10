@@ -4,12 +4,17 @@ WORKDIR /app
 
 COPY services/central_server/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+RUN useradd --system --uid 10001 --no-create-home app
 
 COPY gen/ ./gen/
+COPY services/common/ ./services/common/
 COPY services/central_server/ ./services/central_server/
 
 WORKDIR /app/services/central_server
-ENV GEN_PATH=/app/gen
+ENV GEN_PATH=/app/gen \
+    PYTHONPATH=/app \
+    PYTHONDONTWRITEBYTECODE=1
+USER app
 
 EXPOSE 50051 8010
 CMD ["python", "main.py"]

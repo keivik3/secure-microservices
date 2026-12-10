@@ -1,5 +1,5 @@
 #!/bin/sh
-CONTAINER_ENGINE="${CONTAINER_ENGINE:-docker}"
+CONTAINER_ENGINE="${CONTAINER_ENGINE:-podman}"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
 if [ -z "${COMPOSE_PROJECT_NAME:-}" ]; then
     COMPOSE_PROJECT_NAME="$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g; s/^[^a-z0-9]*//')"

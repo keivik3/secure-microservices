@@ -1,2 +1,4 @@
 .env
 .tls/
+__pycache__/
+*.py[cod]

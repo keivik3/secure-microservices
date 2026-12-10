@@ -22,14 +22,30 @@ def _connect() -> None:
         os.getenv("RABBITMQ_USER", "app"),
         os.environ["RABBITMQ_PASS"],
     )
-    params = pika.ConnectionParameters(
-        host=os.getenv("RABBITMQ_HOST", "localhost"),
-        port=int(os.getenv("RABBITMQ_PORT", "5672")),
-        credentials=credentials,
-        connection_attempts=3,
-        retry_delay=2,
-    )
-    _connection = pika.BlockingConnection(params)
+    hosts = os.getenv("RABBITMQ_HOSTS", os.getenv("RABBITMQ_HOST", "localhost")).split(",")
+    params = [
+        pika.ConnectionParameters(
+            host=host.strip(),
+            port=int(os.getenv("RABBITMQ_PORT", "5672")),
+            credentials=credentials,
+            connection_attempts=3,
+            retry_delay=2,
+        )
+        for host in hosts if host.strip()
+    ]
+    if not params:
+        raise ValueError("RABBITMQ_HOSTS не содержит адресов")
+    last_error = None
+    _connection = None
+    for candidate in params:
+        try:
+            _connection = pika.BlockingConnection(candidate)
+            break
+        except (OSError, pika.exceptions.AMQPError) as error:
+            last_error = error
+            logger.warning("RabbitMQ endpoint %s недоступен: %s", candidate.host, error)
+    if _connection is None:
+        raise pika.exceptions.AMQPConnectionError(last_error)
     _channel = _connection.channel()
     _channel.exchange_declare(exchange=EXCHANGE, exchange_type="topic", durable=True)
     logger.info("RabbitMQ подключён, exchange '%s' объявлен", EXCHANGE)

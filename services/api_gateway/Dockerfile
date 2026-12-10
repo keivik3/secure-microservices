@@ -7,10 +7,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN useradd --system --uid 10001 --no-create-home app
 
 COPY gen/ ./gen/
+COPY services/common/ ./services/common/
 COPY services/api_gateway/ ./services/api_gateway/
 
 WORKDIR /app/services/api_gateway
 ENV GEN_PATH=/app/gen \
+    PYTHONPATH=/app \
     PYTHONDONTWRITEBYTECODE=1
 USER app
 
