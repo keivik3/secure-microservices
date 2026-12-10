@@ -50,7 +50,10 @@ class StaticContractsTest(unittest.TestCase):
         compose = read("docker-compose.yml")
         self.assertIn("hostnossl all", read("infrastructure/postgres/pg_hba.conf"))
         self.assertIn('--tls-port', compose)
-        self.assertIn("listeners.tcp = none", read("infrastructure/rabbitmq/rabbitmq.conf"))
+        rabbitmq = read("infrastructure/rabbitmq/rabbitmq.conf")
+        self.assertIn("listeners.tcp = none", rabbitmq)
+        self.assertIn("/var/lib/rabbitmq/tls/server.key", rabbitmq)
+        self.assertIn("-m 600", read("infrastructure/rabbitmq/entrypoint.sh"))
 
     def test_postgres_failover_is_automatic(self):
         demo = read("scripts/demo_ha.sh")

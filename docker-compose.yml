@@ -169,12 +169,14 @@ services:
 
   rabbitmq:
     image: docker.io/library/rabbitmq:3-management-alpine@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281
+    entrypoint: ["/bin/sh", "/rabbitmq-entrypoint.sh"]
     environment:
       RABBITMQ_DEFAULT_USER: app
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}
     volumes:
       - ./infrastructure/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
       - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
       - ./.tls/runtime/grpc:/run/data-tls:ro
     restart: unless-stopped
     healthcheck:
