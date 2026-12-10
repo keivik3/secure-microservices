@@ -18,9 +18,9 @@ HAProxy (round-robin)
    ├─► API Gateway 1 (FastAPI) ─┐
    └─► API Gateway 2 (FastAPI) ─┴─ gRPC :50054
                                   ▼
-Repair Service ─┬─► PostgreSQL (заявки)
-                ├─► Redis (страницы TicketCard, TTL около 1 мин)
-                └─► RabbitMQ (события repair.*)
+Repair Service ─┬─► PostgreSQL TLS (заявки)
+                ├─► Redis TLS (страницы TicketCard, TTL около 1 мин)
+                └─► RabbitMQ TLS (события repair.*)
                              │
                              ▼
                 Notification Service (консьюмер)
@@ -78,7 +78,8 @@ CRUD, SQL-схема, Redis, RabbitMQ, сети, backup/restore, failover, те�
 локальному CA импортируйте `.tls/ca.crt` в браузер. В интерфейсе можно
 создать заявку, назначить бригаду, изменить статус, отфильтровать и удалить
 заявку в пределах своей роли. Swagger UI: <https://localhost:8443/docs>.
-Внутренние gRPC-вызовы защищены взаимным TLS. Plain HTTP/gRPC наружу не публикуются.
+Внутренние gRPC-вызовы защищены взаимным TLS. PostgreSQL, Redis и RabbitMQ принимают
+только TLS-соединения. Plain HTTP/gRPC наружу не публикуются.
 
 ## Технический мониторинг
 
@@ -89,7 +90,8 @@ CRUD, SQL-схема, Redis, RabbitMQ, сети, backup/restore, failover, те�
   `repair-service`, `auth-service`, `user-service` и `notification-service`;
 - Linux-метрики через Node Exporter;
 - PostgreSQL, Redis, frontend Nginx и WAF через профильные экспортёры;
-- встроенные метрики RabbitMQ и Keycloak.
+- встроенные метрики RabbitMQ и Keycloak;
+- доступность Graylog, MongoDB, OpenSearch и Vector через `security_component_up`;
 - метрики Grafana и самого Prometheus.
 
 После `sh scripts/init_env.sh`, `sh scripts/init_tls.sh` и `podman compose up --build -d`
@@ -105,7 +107,7 @@ CRUD, SQL-схема, Redis, RabbitMQ, сети, backup/restore, failover, те�
 CONTAINER_ENGINE=podman sh scripts/demo_monitoring.sh
 ```
 
-Скрипт проверяет 16 jobs, обе реплики API Gateway со статусом `UP`, собственные серии и загрузку
+Скрипт проверяет 17 jobs, обе реплики API Gateway со статусом `UP`, собственные серии и загрузку
 обоих дашбордов в Grafana.
 
 ## Мониторинг ИБ
@@ -116,6 +118,7 @@ Vector через read-only socket Docker/Podman автоматически чи
 GELF TCP. Поэтому новые реплики также подключаются без ручного изменения списка
 источников. Доступ к socket даёт агенту возможность читать журналы контейнеров; в
 production его следует запускать на выделенном узле и ограничивать средствами движка.
+Prometheus получает метрику доступности каждого компонента из `security-probe`.
 
 `scripts/graylog_setup.py` идемпотентно создаёт GELF input и два события:
 
@@ -212,7 +215,8 @@ CONTAINER_ENGINE=podman sh scripts/demo_acl.sh
 `localhost`/`127.0.0.1`, отдельные server/client certificates для внутреннего mTLS и CRL
 в игнорируемом каталоге `.tls`. Пользовательский ingress публикуется на `8443`,
 административные интерфейсы — на TLS-портах `9443`–`9448`; прежние plain HTTP-порты
-на host не публикуются.
+на host не публикуются. Тем же локальным CA проверяются TLS-соединения с PostgreSQL,
+Redis и RabbitMQ.
 
 ```sh
 sh scripts/init_tls.sh

@@ -96,7 +96,8 @@ import os, psycopg2
 c = psycopg2.connect(
     host="postgres-ha-master,postgres-ha-standby", dbname="rail_repair", user="app",
     password=os.environ["POSTGRES_PASSWORD"], connect_timeout=3,
-    target_session_attrs="read-write",
+    target_session_attrs="read-write", sslmode="verify-full",
+    sslrootcert="/run/grpc-tls/ca.crt",
 )
 with c, c.cursor() as q:
     q.execute("INSERT INTO tickets (track_section, defect_type, description, priority, reporter, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s)", ("HA-PRIMARY", "RAIL", "До отказа master", "HIGH", "ha_demo", 1, 1))
@@ -114,16 +115,15 @@ container kill "$postgres_master_id" >/dev/null
 [ -z "$(container ps -q --filter "id=$postgres_master_id")" ] || \
     fail "старый PostgreSQL master не изолирован"
 
-ha_compose exec -T -u postgres postgres-ha-standby \
-    pg_ctl -D /var/lib/postgresql/data promote -w >/dev/null
 wait_postgres_value postgres-ha-standby 'SELECT pg_is_in_recovery()' f || \
-    fail "standby не переключился в режим master"
+    fail "standby не повысился автоматически"
 ha_compose exec -T ha-client python -c '
 import os, psycopg2
 c = psycopg2.connect(
     host="postgres-ha-master,postgres-ha-standby", dbname="rail_repair", user="app",
     password=os.environ["POSTGRES_PASSWORD"], connect_timeout=3,
-    target_session_attrs="read-write",
+    target_session_attrs="read-write", sslmode="verify-full",
+    sslrootcert="/run/grpc-tls/ca.crt",
 )
 with c, c.cursor() as q:
     q.execute("INSERT INTO tickets (track_section, defect_type, description, priority, reporter, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s)", ("HA-AFTER-FAILOVER", "RAIL", "После переключения", "CRITICAL", "ha_demo", 2, 2))
@@ -132,7 +132,7 @@ c.close()
 wait_postgres_value postgres-ha-standby \
     "SELECT COUNT(*) FROM tickets WHERE track_section IN ('HA-PRIMARY', 'HA-AFTER-FAILOVER')" 2 || \
     fail "новый master не сохранил данные после failover"
-echo "[PASS] master упал, standby повышен до master и принимает чтение/запись"
+echo "[PASS] master упал, standby автоматически повышен и принимает чтение/запись"
 
 remove_services postgres-ha-standby postgres-ha-master >/dev/null 2>&1 || true
 
@@ -147,9 +147,12 @@ echo "[PASS] три узла RabbitMQ объединены в кластер"
 ha_compose exec -T ha-client python -c '
 import pika
 import os
+import ssl
 credentials = pika.PlainCredentials(os.environ["RABBITMQ_USER"], os.environ["RABBITMQ_PASSWORD"])
 params = [pika.ConnectionParameters(
-    host, credentials=credentials, socket_timeout=2, stack_timeout=5,
+    host, port=5671, credentials=credentials,
+    ssl_options=pika.SSLOptions(ssl.create_default_context(cafile="/run/grpc-tls/ca.crt"), host),
+    socket_timeout=2, stack_timeout=5,
     connection_attempts=1, retry_delay=0,
 ) for host in ("rabbitmq-ha-master", "rabbitmq-ha-standby-1", "rabbitmq-ha-standby-2")]
 def connect():
@@ -201,9 +204,12 @@ while [ "$attempt" -le 30 ]; do
     if ha_compose exec -T ha-client python -c '
 import pika
 import os
+import ssl
 credentials = pika.PlainCredentials(os.environ["RABBITMQ_USER"], os.environ["RABBITMQ_PASSWORD"])
 params = [pika.ConnectionParameters(
-    host, credentials=credentials, socket_timeout=2, stack_timeout=5,
+    host, port=5671, credentials=credentials,
+    ssl_options=pika.SSLOptions(ssl.create_default_context(cafile="/run/grpc-tls/ca.crt"), host),
+    socket_timeout=2, stack_timeout=5,
     connection_attempts=1, retry_delay=0,
 ) for host in ("rabbitmq-ha-master", "rabbitmq-ha-standby-1", "rabbitmq-ha-standby-2")]
 def connect():

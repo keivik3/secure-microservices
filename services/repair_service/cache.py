@@ -34,6 +34,9 @@ def init_cache() -> None:
         socket_timeout=2,
         health_check_interval=30,
         retry_on_timeout=True,
+        ssl=True,
+        ssl_ca_certs="/run/grpc-tls/ca.crt",
+        ssl_check_hostname=True,
     )
     try:
         _client.ping()

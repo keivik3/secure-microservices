@@ -41,5 +41,54 @@ else:
 '
 pass "plaintext gRPC отклонён; штатный mTLS уже подтверждён healthcheck приложения"
 
+echo "=== 4. Data-plane принимает только TLS ==="
+compose exec -T repair-service python -c '
+import os
+import ssl
+import pika
+import psycopg2
+import redis
+
+ca = "/run/grpc-tls/ca.crt"
+
+psycopg2.connect(
+    host="postgres", dbname="rail_repair", user="app",
+    password=os.environ["POSTGRES_PASSWORD"], sslmode="verify-full", sslrootcert=ca,
+).close()
+assert redis.Redis(
+    host="redis", port=6379, password=os.environ["REDIS_PASSWORD"],
+    ssl=True, ssl_ca_certs=ca, ssl_check_hostname=True,
+).ping()
+credentials = pika.PlainCredentials(os.environ["RABBITMQ_USER"], os.environ["RABBITMQ_PASS"])
+connection = pika.BlockingConnection(pika.ConnectionParameters(
+    "rabbitmq", 5671, credentials=credentials,
+    ssl_options=pika.SSLOptions(ssl.create_default_context(cafile=ca), "rabbitmq"),
+))
+connection.close()
+
+def rejected(connect):
+    try:
+        resource = connect()
+    except Exception:
+        return
+    close = getattr(resource, "close", None)
+    if close:
+        close()
+    raise SystemExit("plaintext data-plane connection unexpectedly succeeded")
+
+rejected(lambda: psycopg2.connect(
+    host="postgres", dbname="rail_repair", user="app",
+    password=os.environ["POSTGRES_PASSWORD"], sslmode="disable", connect_timeout=2,
+))
+rejected(lambda: redis.Redis(
+    host="redis", port=6379, password=os.environ["REDIS_PASSWORD"],
+    ssl=False, socket_connect_timeout=2, socket_timeout=2,
+).ping())
+rejected(lambda: pika.BlockingConnection(pika.ConnectionParameters(
+    "rabbitmq", 5671, credentials=credentials, socket_timeout=2, stack_timeout=3,
+)))
+'
+pass "PostgreSQL, Redis и RabbitMQ принимают TLS и отклоняют plaintext"
+
 echo
-echo "Итог: внешний трафик принимается только по TLS"
+echo "Итог: внешний, gRPC и data-plane трафик защищены TLS"

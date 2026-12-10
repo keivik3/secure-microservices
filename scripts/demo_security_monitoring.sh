@@ -54,6 +54,24 @@ alert_id="$(printf '%s' "$setup_json" | python3 -c 'import json,sys; print(json.
 warning_id="$(printf '%s' "$setup_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["warning_definition_id"])')"
 pass "Graylog готов, GELF input и два правила настроены"
 
+wait_event_processor() {
+    definition_id="$1"
+    attempt=1
+    while [ "$attempt" -le 120 ]; do
+        if compose exec -T security-mongodb mongosh graylog --quiet --eval "
+const state = db.event_processor_state.findOne({event_definition_id: '$definition_id'});
+if (!state || !state.max_processed_timestamp) quit(1);
+const lag = Date.now() - state.max_processed_timestamp.getTime();
+quit(lag >= 0 && lag <= 20000 ? 0 : 1);
+" >/dev/null 2>&1; then
+            return
+        fi
+        [ "$attempt" -lt 120 ] || fail "event processor $definition_id не догнал текущее время"
+        sleep 2
+        attempt=$((attempt + 1))
+    done
+}
+
 # На первом запуске Vector может стартовать раньше создания GELF input. Перезапуск
 # после ensure_input гарантирует готовый sink и не полагается на backoff таймер.
 compose restart security-log-agent >/dev/null
@@ -87,6 +105,35 @@ $running
 EOF
 [ -z "$missing" ] || fail "Vector не подключился к контейнерам: $missing"
 pass "Vector читает stdout/stderr всех запущенных контейнеров проекта"
+
+attempt=1
+while [ "$attempt" -le 15 ]; do
+    if compose exec -T api-gateway python -c '
+import json
+import urllib.parse
+import urllib.request
+
+expected = {"graylog", "mongodb", "opensearch", "vector"}
+url = "http://prometheus:9090/api/v1/query?" + urllib.parse.urlencode({
+    "query": "security_component_up == 1",
+})
+result = json.load(urllib.request.urlopen(url, timeout=5))["data"]["result"]
+available = {item["metric"]["component"] for item in result}
+raise SystemExit(expected - available != set())
+'; then
+        break
+    fi
+    [ "$attempt" -lt 15 ] || fail "не все security-компоненты доступны в Prometheus"
+    sleep 2
+    attempt=$((attempt + 1))
+done
+pass "Prometheus видит Graylog, MongoDB, OpenSearch и Vector"
+
+# После перезапуска Graylog сохраняет окна event processor и догоняет пропущенное
+# время. События демо отправляем только после обработки накопившихся окон.
+wait_event_processor "$warning_id"
+wait_event_processor "$alert_id"
+pass "Graylog event processors готовы к проверке текущих событий"
 
 echo "=== 3. Warning: три неуспешных входа за 30 секунд ==="
 for _attempt in 1 2 3; do

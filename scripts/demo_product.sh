@@ -11,7 +11,8 @@ set +a
 gateway_token=""
 
 redis_cli() {
-    compose exec -T -e REDISCLI_AUTH="$REDIS_PASSWORD" redis redis-cli "$@"
+    compose exec -T -e REDISCLI_AUTH="$REDIS_PASSWORD" redis \
+        redis-cli --tls --cacert /run/data-tls/ca.crt -h redis "$@"
 }
 
 grpc_call() {

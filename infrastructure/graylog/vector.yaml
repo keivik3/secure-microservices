@@ -1,5 +1,9 @@
 data_dir: /var/lib/vector
 
+api:
+  enabled: true
+  address: 0.0.0.0:8686
+
 sources:
   containers:
     type: docker_logs

@@ -33,11 +33,24 @@ class StaticContractsTest(unittest.TestCase):
         demo = read("scripts/demo.sh")
         self.assertIn("sh scripts/demo_security_monitoring.sh", demo)
         self.assertIn('CONTAINER_ENGINE:-podman', demo)
+        self.assertIn("event_processor_state", read("scripts/demo_security_monitoring.sh"))
 
     def test_monitoring_has_waf_and_grafana_targets(self):
         prometheus = read("prometheus.yml")
         self.assertIn("job_name: waf", prometheus)
         self.assertIn("job_name: grafana", prometheus)
+        self.assertIn("job_name: security-components", prometheus)
+
+    def test_data_plane_rejects_plaintext(self):
+        compose = read("docker-compose.yml")
+        self.assertIn("hostnossl all", read("infrastructure/postgres/pg_hba.conf"))
+        self.assertIn('--tls-port', compose)
+        self.assertIn("listeners.tcp = none", read("infrastructure/rabbitmq/rabbitmq.conf"))
+
+    def test_postgres_failover_is_automatic(self):
+        demo = read("scripts/demo_ha.sh")
+        self.assertNotIn("pg_ctl -D /var/lib/postgresql/data promote", demo)
+        self.assertIn("promote -w", read("infrastructure/postgres/standby-entrypoint.sh"))
 
     def test_reliability_targets_are_documented(self):
         reliability = read("docs/reliability.md")

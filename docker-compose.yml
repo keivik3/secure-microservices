@@ -10,6 +10,18 @@
 x-postgres-ha: &postgres-ha
   image: docker.io/library/postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
   profiles: ["ha-demo"]
+  command: &postgres-tls-command
+    - postgres
+    - -c
+    - ssl=on
+    - -c
+    - ssl_cert_file=/var/lib/postgresql/tls/server.crt
+    - -c
+    - ssl_key_file=/var/lib/postgresql/tls/server.key
+    - -c
+    - ssl_ca_file=/var/lib/postgresql/tls/ca.crt
+    - -c
+    - hba_file=/etc/postgresql/pg_hba.conf
   tmpfs:
     - /var/lib/postgresql/data
   healthcheck:
@@ -98,9 +110,14 @@ services:
       POSTGRES_DB: rail_repair
       POSTGRES_USER: app
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh}
+    entrypoint: ["/bin/sh", "/tls-entrypoint.sh"]
+    command: *postgres-tls-command
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./backups:/backups             # ДЗ 5: сюда складываются дампы (scripts/backup.sh)
+      - ./infrastructure/postgres/tls-entrypoint.sh:/tls-entrypoint.sh:ro
+      - ./infrastructure/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
     restart: unless-stopped
     healthcheck:                       # ДЗ 5: healthcheck — compose знает, когда БД готова
       test: ["CMD-SHELL", "pg_isready -U app -d rail_repair"]
@@ -124,12 +141,26 @@ services:
       - allkeys-lru
       - --requirepass
       - ${REDIS_PASSWORD:?Run sh scripts/init_env.sh}
+      - --port
+      - "0"
+      - --tls-port
+      - "6379"
+      - --tls-cert-file
+      - /run/data-tls/internal-server.crt
+      - --tls-key-file
+      - /run/data-tls/internal-server.key
+      - --tls-ca-cert-file
+      - /run/data-tls/ca.crt
+      - --tls-auth-clients
+      - "no"
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Run sh scripts/init_env.sh}
     mem_limit: 96m
     restart: unless-stopped
+    volumes:
+      - ./.tls/runtime/grpc:/run/data-tls:ro
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli --tls --cacert /run/data-tls/ca.crt -h redis ping"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -143,6 +174,8 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}
     volumes:
       - ./infrastructure/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
@@ -302,14 +335,16 @@ services:
     build:
       context: .
       dockerfile: ./services/api_gateway/Dockerfile
-    profiles: ["security-monitoring"]
     entrypoint: ["python", "/probe/security_probe.py"]
     environment:
-      SECURITY_PROBE_TARGETS: api-gateway=api-gateway:8000,api-gateway-2=api-gateway-2:8000,central-server=central-server:50051,repair-service=repair-service:50054,postgres=postgres:5432,redis=redis:6379,rabbitmq=rabbitmq:5672
+      SECURITY_PROBE_TARGETS: api-gateway=api-gateway:8000,api-gateway-2=api-gateway-2:8000,central-server=central-server:50051,repair-service=repair-service:50054,postgres=postgres:5432,redis=redis:6379,rabbitmq=rabbitmq:5671,graylog=graylog:9000,mongodb=security-mongodb:27017,opensearch=security-opensearch:9200,vector=security-log-agent:8686
       SECURITY_PROBE_INTERVAL: "5"
+      METRICS_PORT: "8014"
     volumes:
       - ./infrastructure/graylog/security_probe.py:/probe/security_probe.py:ro
     restart: unless-stopped
+    expose:
+      - "8014"
     read_only: true
     tmpfs:
       - /tmp
@@ -322,6 +357,7 @@ services:
       - app-net
       - data-net
       - security-monitoring-net
+      - monitoring-net
 
   node-exporter:
     image: docker.io/prom/node-exporter:v1.10.0
@@ -405,11 +441,13 @@ services:
   postgres-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
     environment:
-      DATA_SOURCE_NAME: postgresql://app:${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh}@postgres:5432/rail_repair?sslmode=disable
+      DATA_SOURCE_NAME: postgresql://app:${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh}@postgres:5432/rail_repair?sslmode=verify-full&sslrootcert=/run/data-tls/ca.crt
     depends_on:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+    volumes:
+      - ./.tls/runtime/grpc:/run/data-tls:ro
     networks:
       - data-net
       - monitoring-net
@@ -417,12 +455,17 @@ services:
   redis-exporter:
     image: docker.io/oliver006/redis_exporter:v1.99.0
     environment:
-      REDIS_ADDR: redis://redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Run sh scripts/init_env.sh}
+    command:
+      - -redis.addr=rediss://redis:6379
+      - -tls-ca-cert-file=/run/data-tls/ca.crt
+      - -tls-server-name=redis
     depends_on:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    volumes:
+      - ./.tls/runtime/grpc:/run/data-tls:ro
     networks:
       - data-net
       - monitoring-net
@@ -573,6 +616,7 @@ services:
       REDIS_HOST: redis
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Run sh scripts/init_env.sh}
       RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5671"
       RABBITMQ_USER: app
       RABBITMQ_PASS: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}
       ENABLE_GRPC_REFLECTION: "true"
@@ -607,6 +651,7 @@ services:
         condition: service_healthy
     environment:
       RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5671"
       RABBITMQ_USER: app
       RABBITMQ_PASS: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}
       METRICS_PORT: "8011"
@@ -614,6 +659,8 @@ services:
       - "8011"
     restart: unless-stopped
     read_only: true
+    volumes:
+      - ./.tls/runtime/grpc:/run/grpc-tls:ro
     tmpfs:
       - /tmp
     security_opt:
@@ -754,8 +801,29 @@ services:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh}
       POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:?Run sh scripts/init_env.sh}
-    command: ["postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=10", "-c", "max_slot_wal_keep_size=64MB"]
+    entrypoint: ["/bin/sh", "/tls-entrypoint.sh"]
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_slot_wal_keep_size=64MB
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/var/lib/postgresql/tls/server.crt
+      - -c
+      - ssl_key_file=/var/lib/postgresql/tls/server.key
+      - -c
+      - ssl_ca_file=/var/lib/postgresql/tls/ca.crt
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
     volumes:
+      - ./infrastructure/postgres/tls-entrypoint.sh:/tls-entrypoint.sh:ro
+      - ./infrastructure/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
       - ./infrastructure/postgres/primary-init.sh:/docker-entrypoint-initdb.d/00-replication.sh:ro
       - ./services/repair_service/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
 
@@ -765,8 +833,11 @@ services:
       PGDATA: /var/lib/postgresql/data
       PGPASSWORD: ${POSTGRES_REPLICATION_PASSWORD:?Run sh scripts/init_env.sh}
     entrypoint: ["/bin/sh", "/standby-entrypoint.sh"]
+    command: *postgres-tls-command
     volumes:
       - ./infrastructure/postgres/standby-entrypoint.sh:/standby-entrypoint.sh:ro
+      - ./infrastructure/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
     depends_on:
       postgres-ha-master:
         condition: service_healthy
@@ -780,6 +851,7 @@ services:
     volumes:
       - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
       - type: volume
         source: rabbitmq-ha-master-data
         target: /var/lib/rabbitmq
@@ -795,6 +867,7 @@ services:
     volumes:
       - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
       - type: volume
         source: rabbitmq-ha-standby-1-data
         target: /var/lib/rabbitmq
@@ -810,6 +883,7 @@ services:
     volumes:
       - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
       - type: volume
         source: rabbitmq-ha-standby-2-data
         target: /var/lib/rabbitmq
@@ -827,6 +901,8 @@ services:
       RABBITMQ_USER: app
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}
     restart: "no"
+    volumes:
+      - ./.tls/runtime/grpc:/run/grpc-tls:ro
     networks:
       - data-net
 

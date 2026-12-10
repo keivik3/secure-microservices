@@ -4,8 +4,17 @@ set -eu
 if [ "$(id -u)" = "0" ]; then
     mkdir -p "$PGDATA"
     chown -R postgres:postgres "$PGDATA"
+    install -d -o postgres -g postgres -m 700 /var/lib/postgresql/tls
+    install -o postgres -g postgres -m 644 /run/data-tls/ca.crt \
+        /run/data-tls/internal-server.crt /var/lib/postgresql/tls/
+    install -o postgres -g postgres -m 600 /run/data-tls/internal-server.key \
+        /var/lib/postgresql/tls/server.key
+    mv /var/lib/postgresql/tls/internal-server.crt /var/lib/postgresql/tls/server.crt
     exec gosu postgres /bin/sh /standby-entrypoint.sh "$@"
 fi
+
+export PGSSLMODE=verify-full
+export PGSSLROOTCERT=/var/lib/postgresql/tls/ca.crt
 
 if [ ! -s "$PGDATA/PG_VERSION" ]; then
     echo "Standby: ожидаем PostgreSQL master..."
@@ -15,7 +24,7 @@ if [ ! -s "$PGDATA/PG_VERSION" ]; then
 
     find "$PGDATA" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
     until pg_basebackup \
-        -d "host=postgres-ha-master user=replicator application_name=ha_standby" \
+        -d "host=postgres-ha-master user=replicator application_name=ha_standby sslmode=verify-full sslrootcert=/var/lib/postgresql/tls/ca.crt" \
         -D "$PGDATA" \
         -Fp -Xs -P -R -S ha_standby
     do
@@ -25,4 +34,26 @@ if [ ! -s "$PGDATA/PG_VERSION" ]; then
     chmod 700 "$PGDATA"
 fi
 
-exec docker-entrypoint.sh postgres -c hot_standby=on
+docker-entrypoint.sh "$@" &
+postgres_pid=$!
+trap 'kill -TERM "$postgres_pid" 2>/dev/null || true' INT TERM
+
+until pg_isready -q; do sleep 1; done
+failures=0
+while kill -0 "$postgres_pid" 2>/dev/null; do
+    if [ "$(psql -U app -d rail_repair -Atqc 'SELECT pg_is_in_recovery()')" = t ]; then
+        if pg_isready -q -h postgres-ha-master -U app -d rail_repair; then
+            failures=0
+        else
+            failures=$((failures + 1))
+            if [ "$failures" -ge 3 ]; then
+                echo "Standby: master недоступен, выполняю автоматическое повышение"
+                pg_ctl -D "$PGDATA" promote -w
+                failures=0
+            fi
+        fi
+    fi
+    sleep 2
+done
+
+wait "$postgres_pid"
