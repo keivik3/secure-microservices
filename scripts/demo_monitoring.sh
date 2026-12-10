@@ -8,18 +8,15 @@ set -a
 set +a
 
 command -v curl >/dev/null 2>&1 || fail "curl не найден"
-APP_NETWORK="${APP_NETWORK:-${COMPOSE_PROJECT_NAME}_app-net}"
-GRPCURL_IMAGE="${GRPCURL_IMAGE:-docker.io/fullstorydev/grpcurl:latest}"
-
 echo "=== 1. Генерация метрик приложения ==="
 compose exec -T api-gateway python -c '
 import urllib.request
 urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=5).read()
 ' >/dev/null
-container run --rm --network "$APP_NETWORK" -v "$PWD/.tls:/tls:ro" "$GRPCURL_IMAGE" \
-    -cacert /tls/ca.crt -cert /tls/client.crt -key /tls/client.key \
-    -d '{"page":1,"page_size":1}' \
-    central-server:50051 repair.RepairService/ListTickets >/dev/null
+compose exec -T api-gateway python -c '
+from main import client, pb
+client.ListTickets(pb.ListTicketsRequest(page=1, page_size=1), timeout=10)
+' >/dev/null
 pass "REST и gRPC запрос выполнены"
 
 echo "=== 2. Prometheus targets ==="

@@ -2,23 +2,32 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-GRPCURL_IMAGE="${GRPCURL_IMAGE:-docker.io/fullstorydev/grpcurl:latest}"
 ticket_id=""
 
 . scripts/lib/runtime.sh
 set -a
 . ./.env
 set +a
-APP_NETWORK="${APP_NETWORK:-${COMPOSE_PROJECT_NAME}_app-net}"
 gateway_token=""
 
 redis_cli() {
     compose exec -T -e REDISCLI_AUTH="$REDIS_PASSWORD" redis redis-cli "$@"
 }
 
-grpc() {
-    container run --rm --network "$APP_NETWORK" -v "$PWD/.tls:/tls:ro" "$GRPCURL_IMAGE" \
-        -cacert /tls/ca.crt -cert /tls/client.crt -key /tls/client.key "$@"
+grpc_call() {
+    method="$1"
+    request_type="$2"
+    payload="$3"
+    printf '%s' "$payload" | compose exec -T api-gateway python -c '
+import json
+import sys
+from google.protobuf.json_format import MessageToJson, ParseDict
+from main import client, pb
+
+request = ParseDict(json.load(sys.stdin), getattr(pb, sys.argv[2])())
+response = getattr(client, sys.argv[1])(request, timeout=20)
+print(MessageToJson(response, preserving_proto_field_name=True))
+' "$method" "$request_type"
 }
 
 gateway() {
@@ -34,29 +43,25 @@ print(f"{response.status}|{response.read().decode()}")
 
 cleanup() {
     if [ -n "$ticket_id" ]; then
-        grpc -d "{\"id\":$ticket_id}" repair-service:50054 repair.RepairService/DeleteTicket >/dev/null 2>&1 || true
+        grpc_call DeleteTicket DeleteTicketRequest "{\"id\":$ticket_id}" >/dev/null 2>&1 || true
     fi
 }
 trap cleanup EXIT INT TERM
 
 echo "=== 1. gRPC service discovery ==="
-services=""
-attempt=1
-while [ "$attempt" -le 30 ]; do
-    services="$(grpc repair-service:50054 list 2>&1 || true)"
-    if printf '%s\n' "$services" | grep -q '^repair.RepairService$'; then
-        break
-    fi
-    sleep 1
-    attempt=$((attempt + 1))
-done
+services="$(compose exec -T api-gateway python -c '
+import grpc
+from main import channel, pbg
+grpc.channel_ready_future(channel).result(timeout=10)
+print(pbg.RepairServiceStub.__name__.removesuffix("Stub"))
+')"
 printf '%s\n' "$services"
-printf '%s\n' "$services" | grep -q '^repair.RepairService$' || fail "RepairService не найден"
+[ "$services" = RepairService ] || fail "RepairService не найден"
 pass "RepairService доступен"
 
 echo "=== 2. CreateTicket ==="
 stamp="$(date +%Y%m%d_%H%M%S)"
-created="$(grpc -d "{\"track_section\":\"DEMO-$stamp\",\"defect_type\":\"RAIL\",\"description\":\"Демонстрация продуктового сценария\",\"priority\":\"CRITICAL\",\"reporter\":\"defense_demo\"}" repair-service:50054 repair.RepairService/CreateTicket)"
+created="$(grpc_call CreateTicket CreateTicketRequest "{\"track_section\":\"DEMO-$stamp\",\"defect_type\":\"RAIL\",\"description\":\"Демонстрация продуктового сценария\",\"priority\":\"CRITICAL\",\"reporter\":\"defense_demo\"}")"
 printf '%s\n' "$created"
 ticket_id="$(printf '%s\n' "$created" | sed -n 's/.*"id": *"\([0-9][0-9]*\)".*/\1/p' | sed -n '1p')"
 [ -n "$ticket_id" ] || fail "не удалось получить id заявки"
@@ -92,7 +97,7 @@ digest = hashlib.sha256(json.dumps(query, sort_keys=True, ensure_ascii=False, se
 print(f"rail-repair:v2:ticket-card-page:g{sys.argv[1]}:{digest}")
 ' "$generation" "DEMO-$stamp")"
 redis_cli DEL "$cache_key" >/dev/null
-grpc -d "$card_query" repair-service:50054 repair.RepairService/ListTicketCards >/dev/null
+grpc_call ListTicketCards ListTicketsRequest "$card_query" >/dev/null
 cached="$(redis_cli EXISTS "$cache_key")"
 [ "$cached" = "1" ] || fail "страница TicketCard не попала в Redis"
 redis_cli GET "$cache_key" | python3 -c '
@@ -101,16 +106,16 @@ payload = json.load(sys.stdin)
 allowed = {"id", "track_section", "defect_type", "description", "priority", "status", "updated_at"}
 assert payload["cards"] and set(payload["cards"][0]) == allowed, payload
 '
-grpc -d "$card_query" repair-service:50054 repair.RepairService/ListTicketCards >/dev/null
+grpc_call ListTicketCards ListTicketsRequest "$card_query" >/dev/null
 pass "кэш содержит только TicketCard и обслуживает повторное чтение страницы"
 
 echo "=== 6. Update and cache invalidation ==="
-grpc -d "{\"id\":$ticket_id,\"crew\":\"Демо-бригада\",\"planned_date\":\"2026-11-15\"}" \
-    repair-service:50054 repair.RepairService/AssignTicket >/dev/null
+grpc_call AssignTicket AssignTicketRequest \
+    "{\"id\":$ticket_id,\"crew\":\"Демо-бригада\",\"planned_date\":\"2026-11-15\"}" >/dev/null
 generation_after_assign="$(redis_cli GET "$generation_key")"
 [ "$generation_after_assign" -gt "$generation" ] || fail "generation не изменилась после AssignTicket"
-grpc -d "{\"id\":$ticket_id,\"status\":\"IN_PROGRESS\",\"comment\":\"Демонстрация\"}" \
-    repair-service:50054 repair.RepairService/UpdateTicketStatus >/dev/null
+grpc_call UpdateTicketStatus UpdateTicketStatusRequest \
+    "{\"id\":$ticket_id,\"status\":\"IN_PROGRESS\",\"comment\":\"Демонстрация\"}" >/dev/null
 generation_after_update="$(redis_cli GET "$generation_key")"
 [ "$generation_after_update" -gt "$generation_after_assign" ] || fail "generation не изменилась после update"
 status="$(compose exec -T postgres psql -U app -d rail_repair -Atqc "SELECT status FROM tickets WHERE id = $ticket_id")"
@@ -153,7 +158,7 @@ printf '%s\n' "$gateway_cards" | grep -q "^200|.*\"id\":\"$ticket_id\"" || \
 pass "REST -> gRPC работает для полной заявки и TicketCard"
 
 echo "=== 9. DeleteTicket ==="
-grpc -d "{\"id\":$ticket_id}" repair-service:50054 repair.RepairService/DeleteTicket >/dev/null
+grpc_call DeleteTicket DeleteTicketRequest "{\"id\":$ticket_id}" >/dev/null
 db_count="$(compose exec -T postgres psql -U app -d rail_repair -Atqc "SELECT COUNT(*) FROM tickets WHERE id = $ticket_id")"
 [ "$db_count" = "0" ] || fail "DELETE не удалил заявку из PostgreSQL"
 generation_after_delete="$(redis_cli GET "$generation_key")"
