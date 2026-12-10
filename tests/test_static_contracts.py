@@ -18,7 +18,9 @@ class StaticContractsTest(unittest.TestCase):
         gateway = read("services/api_gateway/main.py")
         self.assertIn('@app.post("/api/admin/users/{username}/role")', gateway)
         self.assertNotIn('@app.put("/api/admin/users/{username}/role")', gateway)
-        self.assertIn('base="http://waf:8080"', read("scripts/demo_rbac.sh"))
+        rbac_demo = read("scripts/demo_rbac.sh")
+        self.assertIn('base="http://waf:8080"', rbac_demo)
+        self.assertNotIn('"PUT"', rbac_demo)
 
     def test_grpc_services_do_not_use_plaintext_transport(self):
         for path in (

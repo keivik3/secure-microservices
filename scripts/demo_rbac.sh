@@ -99,7 +99,7 @@ status, _ = request(f"/api/tickets/{ticket_id}", "DELETE", token=operator_token)
 assert status == 403, status
 print("[PASS] operator может создавать, но не может удалять")
 
-status, _ = request(f"/api/admin/users/{username}/role", "PUT", {"role": "admin"}, admin_token)
+status, _ = request(f"/api/admin/users/{username}/role", "POST", {"role": "admin"}, admin_token)
 assert status == 200, status
 status, promoted = request("/api/auth/login", "POST", {"username": username, "password": password})
 assert status == 200 and promoted["role"] == "admin", (status, promoted)
