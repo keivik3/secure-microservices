@@ -12,6 +12,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman
           python -m pip install --disable-pip-version-check pip-audit podman-compose
+          export PODMAN_COMPOSE_PROVIDER=podman-compose
           export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
           export CONTAINER_SOCKET="$XDG_RUNTIME_DIR/podman/podman.sock"
           mkdir -p "$(dirname "$CONTAINER_SOCKET")"
