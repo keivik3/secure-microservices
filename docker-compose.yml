@@ -94,7 +94,7 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Run sh scripts/init_env.sh}
       KC_METRICS_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
-    restart: unless-stopped            # ДЗ 5: автоперезапуск при падении
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
       interval: 3s
@@ -114,12 +114,12 @@ services:
     command: *postgres-tls-command
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./backups:/backups             # ДЗ 5: сюда складываются дампы (scripts/backup.sh)
+      - ./backups:/backups
       - ./infrastructure/postgres/tls-entrypoint.sh:/tls-entrypoint.sh:ro
       - ./infrastructure/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
       - ./.tls/runtime/grpc:/run/data-tls:ro
     restart: unless-stopped
-    healthcheck:                       # ДЗ 5: healthcheck — compose знает, когда БД готова
+    healthcheck:
       test: ["CMD-SHELL", "pg_isready -U app -d rail_repair"]
       interval: 5s
       timeout: 3s
@@ -605,7 +605,7 @@ services:
       dockerfile: ./services/repair_service/Dockerfile
     depends_on:
       postgres:
-        condition: service_healthy     # ДЗ 5: стартуем только когда БД реально готова
+        condition: service_healthy
       redis:
         condition: service_healthy
       rabbitmq:
