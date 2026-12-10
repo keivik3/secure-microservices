@@ -1,4 +1,5 @@
 import pathlib
+import subprocess
 import unittest
 
 
@@ -49,8 +50,17 @@ class StaticContractsTest(unittest.TestCase):
         for port in ("3000", "8080", "9000", "9091", "15672", "18080"):
             self.assertNotIn(f'127.0.0.1:{port}:', compose)
 
+    def test_redis_is_bounded_and_authenticated(self):
+        compose = read("docker-compose.yml")
+        self.assertIn("--maxmemory-policy", compose)
+        self.assertIn("allkeys-lru", compose)
+        self.assertIn("REDIS_PASSWORD", compose)
+
     def test_no_tracked_bytecode(self):
-        bytecode = [p for p in ROOT.rglob("*.pyc") if ".git" not in p.parts]
+        tracked = subprocess.check_output(
+            ["git", "ls-files"], cwd=ROOT, text=True,
+        ).splitlines()
+        bytecode = [path for path in tracked if "__pycache__" in path or path.endswith(".pyc")]
         self.assertEqual([], bytecode)
 
 

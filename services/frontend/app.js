@@ -163,7 +163,7 @@ async function loadTickets() {
   const form = new FormData(document.querySelector("#filters"));
   const query = new URLSearchParams();
   for (const [key, value] of form.entries()) if (value) query.set(key, value);
-  const data = await request(`/api/tickets?${query}`);
+  const data = await request(`/api/ticket-cards?${query}`);
   state.tickets = data.tickets || [];
   renderTickets();
 }

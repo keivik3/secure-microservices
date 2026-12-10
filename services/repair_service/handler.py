@@ -75,6 +75,18 @@ def _ticket_to_proto(t: dict) -> repair_pb2.RepairTicket:
     )
 
 
+def _card_to_proto(card: dict) -> repair_pb2.TicketCard:
+    return repair_pb2.TicketCard(
+        id=card["id"],
+        track_section=card["track_section"],
+        defect_type=repair_pb2.DefectType.Value(card["defect_type"]),
+        description=card["description"],
+        priority=repair_pb2.Priority.Value(card["priority"]),
+        status=repair_pb2.Status.Value(card["status"]),
+        updated_at=card["updated_at"],
+    )
+
+
 def _enum_name(enum_type, value) -> str:
     """Число из proto -> строка для БД; 0 (UNSPECIFIED) -> None."""
     if value == 0:
@@ -104,6 +116,7 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
             priority=_enum_name(repair_pb2.Priority, request.priority),
             reporter=request.reporter,
         )
+        cache.invalidate_card_pages()
         logger.info("создана заявка id=%d (%s, %s)", ticket["id"],
                     ticket["track_section"], ticket["priority"])
         events.publish("repair.created", ticket)
@@ -111,14 +124,10 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
 
     @observe_grpc
     def GetTicket(self, request, context):
-        # cache-aside: сначала Redis, при промахе — PostgreSQL
-        ticket = cache.get_ticket(request.id)
+        ticket = db.get_ticket(request.id)
         if ticket is None:
-            ticket = db.get_ticket(request.id)
-            if ticket is None:
-                context.abort(grpc.StatusCode.NOT_FOUND,
-                              f"заявка {request.id} не найдена")
-            cache.set_ticket(ticket)
+            context.abort(grpc.StatusCode.NOT_FOUND,
+                          f"заявка {request.id} не найдена")
         return repair_pb2.TicketResponse(ticket=_ticket_to_proto(ticket))
 
     @observe_grpc
@@ -140,6 +149,27 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
         )
 
     @observe_grpc
+    def ListTicketCards(self, request, context):
+        page = max(request.page, 1)
+        page_size = min(request.page_size if request.page_size > 0 else 20, MAX_PAGE_SIZE)
+        query = {
+            "status": _enum_name(repair_pb2.Status, request.status),
+            "priority": _enum_name(repair_pb2.Priority, request.priority),
+            "track_section": request.track_section or None,
+            "page": page,
+            "page_size": page_size,
+        }
+        cached, generation = cache.get_card_page(query)
+        if cached is None:
+            cards, total = db.list_ticket_cards(**query)
+            cached = {"cards": cards, "total": total}
+            cache.set_card_page(query, cached, generation)
+        return repair_pb2.ListTicketCardsResponse(
+            cards=[_card_to_proto(card) for card in cached["cards"]],
+            total=cached["total"],
+        )
+
+    @observe_grpc
     def UpdateTicketStatus(self, request, context):
         if request.status in (repair_pb2.STATUS_UNSPECIFIED, repair_pb2.NEW):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT,
@@ -158,7 +188,7 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
             )
 
         ticket = db.update_ticket_status(request.id, new_status, request.comment)
-        cache.invalidate(request.id)
+        cache.invalidate_card_pages()
         logger.info("заявка id=%d: %s -> %s", request.id, current["status"], new_status)
         events.publish("repair.status_changed", ticket)
         return repair_pb2.TicketResponse(ticket=_ticket_to_proto(ticket))
@@ -180,7 +210,7 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
             )
 
         ticket = db.assign_ticket(request.id, request.crew, request.planned_date)
-        cache.invalidate(request.id)
+        cache.invalidate_card_pages()
         logger.info("заявка id=%d назначена бригаде '%s'", request.id, request.crew)
         events.publish("repair.assigned", ticket)
         return repair_pb2.TicketResponse(ticket=_ticket_to_proto(ticket))
@@ -191,7 +221,7 @@ class RepairService(repair_pb2_grpc.RepairServiceServicer):
         if ticket is None:
             context.abort(grpc.StatusCode.NOT_FOUND,
                           f"заявка {request.id} не найдена")
-        cache.invalidate(request.id)
+        cache.invalidate_card_pages()
         logger.info("заявка id=%d удалена", request.id)
         events.publish("repair.deleted", ticket)
         return repair_pb2.DeleteTicketResponse(success=True)

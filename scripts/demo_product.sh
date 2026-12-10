@@ -12,6 +12,10 @@ set +a
 APP_NETWORK="${APP_NETWORK:-${COMPOSE_PROJECT_NAME}_app-net}"
 gateway_token=""
 
+redis_cli() {
+    compose exec -T -e REDISCLI_AUTH="$REDIS_PASSWORD" redis redis-cli "$@"
+}
+
 grpc() {
     container run --rm --network "$APP_NETWORK" -v "$PWD/.tls:/tls:ro" "$GRPCURL_IMAGE" \
         -cacert /tls/ca.crt -cert /tls/client.crt -key /tls/client.key "$@"
@@ -77,20 +81,38 @@ compose exec -T postgres psql -U app -d rail_repair -c '\d tickets'
 pass "SQL-файл существует, таблица tickets создана, схема применена"
 
 echo "=== 5. Redis cache-aside ==="
-compose exec -T redis redis-cli DEL "ticket:$ticket_id" >/dev/null
-grpc -d "{\"id\":$ticket_id}" repair-service:50054 repair.RepairService/GetTicket >/dev/null
-cached="$(compose exec -T redis redis-cli EXISTS "ticket:$ticket_id")"
-[ "$cached" = "1" ] || fail "заявка не попала в Redis"
-grpc -d "{\"id\":$ticket_id}" repair-service:50054 repair.RepairService/GetTicket >/dev/null
-pass "cache MISS заполняет Redis, повторное чтение берёт данные из кэша"
+generation_key="rail-repair:v2:ticket-card-page:generation"
+generation="$(redis_cli GET "$generation_key")"
+generation="${generation:-0}"
+card_query="{\"track_section\":\"DEMO-$stamp\",\"page\":1,\"page_size\":20}"
+cache_key="$(python3 -c '
+import hashlib, json, sys
+query = {"status": None, "priority": None, "track_section": sys.argv[2], "page": 1, "page_size": 20}
+digest = hashlib.sha256(json.dumps(query, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()[:20]
+print(f"rail-repair:v2:ticket-card-page:g{sys.argv[1]}:{digest}")
+' "$generation" "DEMO-$stamp")"
+redis_cli DEL "$cache_key" >/dev/null
+grpc -d "$card_query" repair-service:50054 repair.RepairService/ListTicketCards >/dev/null
+cached="$(redis_cli EXISTS "$cache_key")"
+[ "$cached" = "1" ] || fail "страница TicketCard не попала в Redis"
+redis_cli GET "$cache_key" | python3 -c '
+import json, sys
+payload = json.load(sys.stdin)
+allowed = {"id", "track_section", "defect_type", "description", "priority", "status", "updated_at"}
+assert payload["cards"] and set(payload["cards"][0]) == allowed, payload
+'
+grpc -d "$card_query" repair-service:50054 repair.RepairService/ListTicketCards >/dev/null
+pass "кэш содержит только TicketCard и обслуживает повторное чтение страницы"
 
 echo "=== 6. Update and cache invalidation ==="
 grpc -d "{\"id\":$ticket_id,\"crew\":\"Демо-бригада\",\"planned_date\":\"2026-11-15\"}" \
     repair-service:50054 repair.RepairService/AssignTicket >/dev/null
-cached="$(compose exec -T redis redis-cli EXISTS "ticket:$ticket_id")"
-[ "$cached" = "0" ] || fail "кэш не инвалидирован после AssignTicket"
+generation_after_assign="$(redis_cli GET "$generation_key")"
+[ "$generation_after_assign" -gt "$generation" ] || fail "generation не изменилась после AssignTicket"
 grpc -d "{\"id\":$ticket_id,\"status\":\"IN_PROGRESS\",\"comment\":\"Демонстрация\"}" \
     repair-service:50054 repair.RepairService/UpdateTicketStatus >/dev/null
+generation_after_update="$(redis_cli GET "$generation_key")"
+[ "$generation_after_update" -gt "$generation_after_assign" ] || fail "generation не изменилась после update"
 status="$(compose exec -T postgres psql -U app -d rail_repair -Atqc "SELECT status FROM tickets WHERE id = $ticket_id")"
 [ "$status" = "IN_PROGRESS" ] || fail "UPDATE статуса не сохранился"
 pass "UPDATE и инвалидация Redis работают"
@@ -125,16 +147,19 @@ gateway_ticket="$(gateway "/api/tickets/$ticket_id")"
 printf '%s\n' "$gateway_ticket"
 printf '%s\n' "$gateway_ticket" | grep -q "^200|.*\"id\":\"$ticket_id\"" || \
     fail "API Gateway не получил заявку через gRPC"
-pass "REST -> gRPC работает"
+gateway_cards="$(gateway "/api/ticket-cards?track_section=DEMO-$stamp")"
+printf '%s\n' "$gateway_cards" | grep -q "^200|.*\"id\":\"$ticket_id\"" || \
+    fail "API Gateway не получил TicketCard через gRPC"
+pass "REST -> gRPC работает для полной заявки и TicketCard"
 
 echo "=== 9. DeleteTicket ==="
 grpc -d "{\"id\":$ticket_id}" repair-service:50054 repair.RepairService/DeleteTicket >/dev/null
 db_count="$(compose exec -T postgres psql -U app -d rail_repair -Atqc "SELECT COUNT(*) FROM tickets WHERE id = $ticket_id")"
 [ "$db_count" = "0" ] || fail "DELETE не удалил заявку из PostgreSQL"
-cached="$(compose exec -T redis redis-cli EXISTS "ticket:$ticket_id")"
-[ "$cached" = "0" ] || fail "ключ Redis остался после DELETE"
+generation_after_delete="$(redis_cli GET "$generation_key")"
+[ "$generation_after_delete" -gt "$generation_after_update" ] || fail "generation не изменилась после DELETE"
 ticket_id=""
-pass "DELETE удалил заявку и кэш"
+pass "DELETE удалил заявку и инвалидировал страницы TicketCard"
 
 echo
 echo "Итог: продуктовый сценарий выполнен успешно"

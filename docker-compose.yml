@@ -112,9 +112,24 @@ services:
 
   redis:
     image: docker.io/library/redis:7-alpine@sha256:c5d34a98396a4775e223c74e929162c35c5a2182901ba26b50ade939941ce14b
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --requirepass
+      - ${REDIS_PASSWORD:?Run sh scripts/init_env.sh}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run sh scripts/init_env.sh}
+    mem_limit: 96m
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -403,6 +418,7 @@ services:
     image: docker.io/oliver006/redis_exporter:v1.99.0
     environment:
       REDIS_ADDR: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run sh scripts/init_env.sh}
     depends_on:
       redis:
         condition: service_healthy
@@ -555,6 +571,7 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh}
       REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run sh scripts/init_env.sh}
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: app
       RABBITMQ_PASS: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}

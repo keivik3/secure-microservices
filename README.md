@@ -19,7 +19,7 @@ HAProxy (round-robin)
    └─► API Gateway 2 (FastAPI) ─┴─ gRPC :50054
                                   ▼
 Repair Service ─┬─► PostgreSQL (заявки)
-                ├─► Redis (кэш ticket:{id}, TTL 5 мин)
+                ├─► Redis (страницы TicketCard, TTL около 1 мин)
                 └─► RabbitMQ (события repair.*)
                              │
                              ▼
@@ -32,6 +32,19 @@ Repair Service ─┬─► PostgreSQL (заявки)
 сеть/СЦБ/переезд), description, priority (LOW..CRITICAL),
 status (NEW → ASSIGNED → IN_PROGRESS → DONE / REJECTED / CANCELLED),
 reporter, crew (бригада), planned_date, created_at, updated_at, comment.
+
+## Redis-кэш
+
+Frontend получает список через отдельную проекцию `TicketCard`. В Redis кэшируются
+страницы таких карточек: `id`, участок, тип дефекта, сокращённое описание, приоритет,
+статус и `updated_at`. Полная `RepairTicket`, `reporter`, комментарии, бригада,
+плановая дата, токены и роли в кэш не попадают. Полные данные всегда читаются из PostgreSQL.
+
+Страница хранится в версионированном JSON envelope с ключом
+`rail-repair:v2:ticket-card-page:g{generation}:{query_hash}`. TTL составляет 60 ± 10 секунд.
+Create/update/assign/delete увеличивают общую generation, поэтому старые страницы сразу
+перестают читаться и удаляются естественно по TTL. Redis защищён паролем, ограничен `64mb` и использует
+`allkeys-lru`; он остаётся необязательным ускорителем, источником истины является PostgreSQL.
 
 ## События брокера (RabbitMQ, exchange repair.events, topic)
 

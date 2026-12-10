@@ -5,7 +5,7 @@ import warnings
 
 from proto.repair import repair_pb2 as proto_dot_repair_dot_repair__pb2
 
-GRPC_GENERATED_VERSION = '1.84.1'
+GRPC_GENERATED_VERSION = '1.85.1'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -51,6 +51,11 @@ class RepairServiceStub:
                 request_serializer=proto_dot_repair_dot_repair__pb2.ListTicketsRequest.SerializeToString,
                 response_deserializer=proto_dot_repair_dot_repair__pb2.ListTicketsResponse.FromString,
                 _registered_method=True)
+        self.ListTicketCards = channel.unary_unary(
+                '/repair.RepairService/ListTicketCards',
+                request_serializer=proto_dot_repair_dot_repair__pb2.ListTicketsRequest.SerializeToString,
+                response_deserializer=proto_dot_repair_dot_repair__pb2.ListTicketCardsResponse.FromString,
+                _registered_method=True)
         self.UpdateTicketStatus = channel.unary_unary(
                 '/repair.RepairService/UpdateTicketStatus',
                 request_serializer=proto_dot_repair_dot_repair__pb2.UpdateTicketStatusRequest.SerializeToString,
@@ -91,6 +96,12 @@ class RepairServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListTicketCards(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def UpdateTicketStatus(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -126,6 +137,11 @@ def add_RepairServiceServicer_to_server(servicer, server):
                     servicer.ListTickets,
                     request_deserializer=proto_dot_repair_dot_repair__pb2.ListTicketsRequest.FromString,
                     response_serializer=proto_dot_repair_dot_repair__pb2.ListTicketsResponse.SerializeToString,
+            ),
+            'ListTicketCards': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTicketCards,
+                    request_deserializer=proto_dot_repair_dot_repair__pb2.ListTicketsRequest.FromString,
+                    response_serializer=proto_dot_repair_dot_repair__pb2.ListTicketCardsResponse.SerializeToString,
             ),
             'UpdateTicketStatus': grpc.unary_unary_rpc_method_handler(
                     servicer.UpdateTicketStatus,
@@ -226,6 +242,33 @@ class RepairService:
             '/repair.RepairService/ListTickets',
             proto_dot_repair_dot_repair__pb2.ListTicketsRequest.SerializeToString,
             proto_dot_repair_dot_repair__pb2.ListTicketsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListTicketCards(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/repair.RepairService/ListTicketCards',
+            proto_dot_repair_dot_repair__pb2.ListTicketsRequest.SerializeToString,
+            proto_dot_repair_dot_repair__pb2.ListTicketCardsResponse.FromString,
             options,
             channel_credentials,
             insecure,

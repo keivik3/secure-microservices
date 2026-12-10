@@ -152,6 +152,9 @@ class CentralServer(repair_pb2_grpc.RepairServiceServicer,
     def ListTickets(self, request, context):
         return self._proxy(self._repair.ListTickets, request, context, "repair", "ListTickets")
 
+    def ListTicketCards(self, request, context):
+        return self._proxy(self._repair.ListTicketCards, request, context, "repair", "ListTicketCards")
+
     def UpdateTicketStatus(self, request, context):
         return self._proxy(self._repair.UpdateTicketStatus, request, context, "repair", "UpdateTicketStatus")
 

@@ -19,6 +19,11 @@ if [ -e "$env_file" ]; then
         printf 'GRAFANA_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> "$env_file"
         echo "Добавлен пароль Grafana в локальный $env_file"
     fi
+    if ! grep -q '^REDIS_PASSWORD=' "$env_file"; then
+        umask 077
+        printf 'REDIS_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> "$env_file"
+        echo "Добавлен пароль Redis в локальный $env_file"
+    fi
     if ! grep -q '^GRAYLOG_PASSWORD=' "$env_file"; then
         umask 077
         printf 'GRAYLOG_PASSWORD=%s\n' "$(openssl rand -hex 16)" >> "$env_file"
@@ -62,6 +67,7 @@ POSTGRES_PASSWORD=$(openssl rand -hex 24)
 POSTGRES_REPLICATION_PASSWORD=$(openssl rand -hex 24)
 RABBITMQ_PASSWORD=$(openssl rand -hex 24)
 RABBITMQ_ERLANG_COOKIE=$(openssl rand -hex 32)
+REDIS_PASSWORD=$(openssl rand -hex 24)
 GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)
 GRAYLOG_PASSWORD=$graylog_password
 GRAYLOG_PASSWORD_SECRET=$(openssl rand -hex 48)

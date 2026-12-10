@@ -257,6 +257,28 @@ def list_tickets(
     }
 
 
+@app.get("/api/ticket-cards")
+def list_ticket_cards(
+    status: str = Query(""),
+    priority: str = Query(""),
+    track_section: str = Query("", max_length=200),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    _role: str = Depends(require_roles("viewer", "operator", "admin")),
+):
+    response = grpc_call(client.ListTicketCards, pb.ListTicketsRequest(
+        status=enum_value(pb.Status, status, "status") if status else 0,
+        priority=enum_value(pb.Priority, priority, "priority") if priority else 0,
+        track_section=validate_text(track_section, "track_section") if track_section else "",
+        page=page,
+        page_size=page_size,
+    ))
+    return {
+        "tickets": [MessageToDict(card, preserving_proto_field_name=True) for card in response.cards],
+        "total": response.total,
+    }
+
+
 @app.get("/api/tickets/{ticket_id}")
 def get_ticket(ticket_id: int, _role: str = Depends(require_roles("viewer", "operator", "admin"))):
     response = grpc_call(client.GetTicket, pb.GetTicketRequest(id=ticket_id))
