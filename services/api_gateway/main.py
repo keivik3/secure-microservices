@@ -144,8 +144,19 @@ def grpc_call(method, request):
         raise HTTPException(503, "upstream service unavailable") from error
 
 
-def ticket_json(ticket) -> dict:
-    return MessageToDict(ticket, preserving_proto_field_name=True)
+def message_json(message) -> dict:
+    return MessageToDict(message, preserving_proto_field_name=True)
+
+
+def list_request(status: str, priority: str, track_section: str,
+                 page: int, page_size: int) -> pb.ListTicketsRequest:
+    return pb.ListTicketsRequest(
+        status=enum_value(pb.Status, status, "status") if status else 0,
+        priority=enum_value(pb.Priority, priority, "priority") if priority else 0,
+        track_section=validate_text(track_section, "track_section") if track_section else "",
+        page=page,
+        page_size=page_size,
+    )
 
 
 def role_for_token(access_token: str) -> str:
@@ -213,7 +224,6 @@ def auth_me(role: str = Depends(current_role)):
     return {"role": role}
 
 
-@app.put("/api/admin/users/{username}/role")
 @app.post("/api/admin/users/{username}/role")
 def set_user_role(username: str, body: SetRole, _role: str = Depends(require_roles("admin"))):
     response = grpc_call(user_client.SetUserRole, user_pb.SetUserRoleRequest(
@@ -232,7 +242,7 @@ def create_ticket(body: TicketCreate, _role: str = Depends(require_roles("operat
         priority=enum_value(pb.Priority, body.priority, "priority"),
         reporter=validate_text(body.reporter, "reporter"),
     ))
-    return ticket_json(response.ticket)
+    return message_json(response.ticket)
 
 
 @app.get("/api/tickets")
@@ -244,15 +254,11 @@ def list_tickets(
     page_size: int = Query(20, ge=1, le=100),
     _role: str = Depends(require_roles("viewer", "operator", "admin")),
 ):
-    response = grpc_call(client.ListTickets, pb.ListTicketsRequest(
-        status=enum_value(pb.Status, status, "status") if status else 0,
-        priority=enum_value(pb.Priority, priority, "priority") if priority else 0,
-        track_section=validate_text(track_section, "track_section") if track_section else "",
-        page=page,
-        page_size=page_size,
+    response = grpc_call(client.ListTickets, list_request(
+        status, priority, track_section, page, page_size,
     ))
     return {
-        "tickets": [ticket_json(ticket) for ticket in response.tickets],
+        "tickets": [message_json(ticket) for ticket in response.tickets],
         "total": response.total,
     }
 
@@ -266,15 +272,11 @@ def list_ticket_cards(
     page_size: int = Query(20, ge=1, le=100),
     _role: str = Depends(require_roles("viewer", "operator", "admin")),
 ):
-    response = grpc_call(client.ListTicketCards, pb.ListTicketsRequest(
-        status=enum_value(pb.Status, status, "status") if status else 0,
-        priority=enum_value(pb.Priority, priority, "priority") if priority else 0,
-        track_section=validate_text(track_section, "track_section") if track_section else "",
-        page=page,
-        page_size=page_size,
+    response = grpc_call(client.ListTicketCards, list_request(
+        status, priority, track_section, page, page_size,
     ))
     return {
-        "tickets": [MessageToDict(card, preserving_proto_field_name=True) for card in response.cards],
+        "tickets": [message_json(card) for card in response.cards],
         "total": response.total,
     }
 
@@ -282,7 +284,7 @@ def list_ticket_cards(
 @app.get("/api/tickets/{ticket_id}")
 def get_ticket(ticket_id: int, _role: str = Depends(require_roles("viewer", "operator", "admin"))):
     response = grpc_call(client.GetTicket, pb.GetTicketRequest(id=ticket_id))
-    return ticket_json(response.ticket)
+    return message_json(response.ticket)
 
 
 @app.post("/api/tickets/{ticket_id}/assign")
@@ -293,7 +295,7 @@ def assign_ticket(ticket_id: int, body: AssignTicket,
         crew=validate_text(body.crew, "crew"),
         planned_date=validate_text(body.planned_date, "planned_date") if body.planned_date else "",
     ))
-    return ticket_json(response.ticket)
+    return message_json(response.ticket)
 
 
 @app.post("/api/tickets/{ticket_id}/status")
@@ -304,7 +306,7 @@ def update_status(ticket_id: int, body: UpdateStatus,
         status=enum_value(pb.Status, body.status, "status"),
         comment=validate_text(body.comment, "comment") if body.comment else "",
     ))
-    return ticket_json(response.ticket)
+    return message_json(response.ticket)
 
 
 @app.delete("/api/tickets/{ticket_id}")

@@ -1,27 +1,4 @@
-"""central_server — центральный gRPC-агрегатор (порт cmd/server из Go-версии).
-
-Единственная точка входа во внутренние сервисы для api-gateway:
-  - re-экспортирует repair.RepairService  -> repair-service:50054
-  - re-экспортирует user.UserService      -> user-service:50053
-Сервисы регистрируются под РОДНЫМИ именами пакетов (repair.RepairService,
-user.UserService), поэтому клиентам не нужен отдельный proto-контракт:
-api-gateway просто меняет адрес на central-server:50051.
-
-Безопасность и наблюдаемость:
-  - rate limiter: token bucket (по умолчанию 5 запросов/сек с burst 5) —
-    защита от DDoS, как ratelimiter.RateLimitInterceptor в Go;
-  - Prometheus-метрики на :8010 (/metrics): счётчик запросов и гистограмма
-    длительности по (service, method).
-
-Переменные окружения:
-  PORT               — gRPC-порт (по умолчанию 50051)
-  METRICS_PORT       — порт метрик Prometheus (по умолчанию 8010)
-  USER_SERVICE_URL   — user-service:50053
-  REPAIR_SERVICE_URL — repair-service:50054
-  RATE_LIMIT_RPS     — скорость наполнения bucket (по умолчанию 5)
-  RATE_LIMIT_BURST   — размер bucket (по умолчанию 5)
-  GEN_PATH           — путь к сгенерированному pb2-коду
-"""
+"""Внутренний gRPC gateway для RepairService и UserService с rate limit и метриками."""
 
 import logging
 import os

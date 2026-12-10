@@ -2,12 +2,6 @@ syntax = "proto3";
 
 package user;
 
-message User {
-  int64 id = 1;
-  string username = 2;
-  string email = 3;
-}
-
 message CreateUserRequest {
   string username = 1;
   string email = 2;
@@ -19,30 +13,6 @@ message CreateUserResponse {
   string accessToken = 2;
   int64 expiresIn = 3;
   string refreshToken = 4;
-}
-
-message GetUserByIDRequest {
-  int64 user_id = 1;
-}
-
-message GetUserByIDResponse {
-  User user = 1;
-}
-
-message UpdateUserRequest {
-  User user = 1;
-}
-
-message UpdateUserResponse {
-  bool success = 1;
-}
-
-message DeleteUserRequest {
-  int64 user_id = 1;
-}
-
-message DeleteUserResponse {
-  bool success = 1;
 }
 
 message UserLoginRequest {

@@ -1,24 +1,4 @@
-"""auth_service — gRPC-обёртка над Keycloak.
-
-Порт Go-версии (gocloak): все токены живут в Keycloak, этот сервис только
-переводит gRPC-вызовы в REST-вызовы Keycloak Admin/OpenID API.
-
-Методы AuthService (proto/auth/auth.proto):
-  Login          — логин пользователя -> access/refresh токены
-  RegisterUser   — создать пользователя (через service account) + пароль
-  ValidateToken  — introspect токена + извлечение роли
-  RefreshToken   — обмен refresh-токена на новую пару
-  SetUserRole    — замена прикладной роли пользователя
-
-Переменные окружения:
-  PORT                    — порт gRPC (по умолчанию 8081)
-  METRICS_PORT            — порт метрик Prometheus (по умолчанию 8012)
-  KEYCLOAK_URL            — http://keycloak:8080
-  KEYCLOAK_REALM          — master
-  KEYCLOAK_CLIENT_ID      — my_app
-  KEYCLOAK_CLIENT_SECRET  — секрет клиента (см. scripts/keycloak-setup.sh)
-  GEN_PATH                — путь к сгенерированному pb2-коду
-"""
+"""gRPC-адаптер Keycloak: вход, регистрация, проверка токенов и управление ролями."""
 
 import logging
 import os
@@ -101,7 +81,6 @@ class MetricsInterceptor(grpc.ServerInterceptor):
 if not KEYCLOAK_CLIENT_SECRET:
     logger.warning("KEYCLOAK_CLIENT_SECRET не задан — RegisterUser/ValidateToken не будут работать")
 
-# OpenID-клиент: логин, refresh, introspect, userinfo (как gocloak в Go-версии)
 openid = KeycloakOpenID(
     server_url=KEYCLOAK_URL,
     client_id=KEYCLOAK_CLIENT_ID,
@@ -111,7 +90,7 @@ openid = KeycloakOpenID(
 
 
 def _admin() -> KeycloakAdmin:
-    """Keycloak Admin через service account клиента (как LoginClient в Go)."""
+    """Keycloak Admin через service account приложения."""
     return KeycloakAdmin(
         server_url=KEYCLOAK_URL,
         realm_name=KEYCLOAK_REALM,
@@ -161,7 +140,6 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                               f"пользователь '{request.username}' уже существует")
             return _abort(context, grpc.StatusCode.UNAVAILABLE, f"ошибка Keycloak: {e}")
         logger.info("пользователь создан: %s (%s)", request.username, user_id)
-        # как в Go-версии: после регистрации сразу логинимся и отдаём токены
         try:
             token = openid.token(request.username, request.password)
         except KeycloakError as e:
