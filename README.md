@@ -43,8 +43,8 @@ Frontend получает список через отдельную проек�
 Страница хранится в версионированном JSON envelope с ключом
 `rail-repair:v2:ticket-card-page:g{generation}:{query_hash}`. TTL составляет 60 ± 10 секунд.
 Create/update/assign/delete увеличивают общую generation, поэтому старые страницы сразу
-перестают читаться и удаляются естественно по TTL. Redis защищён паролем, ограничен `64mb` и использует
-`allkeys-lru`; он остаётся необязательным ускорителем, источником истины является PostgreSQL.
+перестают читаться и удаляются по TTL. Redis защищён паролем, ограничен `64mb` и
+использует `allkeys-lru`. Источником истины остаётся PostgreSQL.
 
 ## События брокера (RabbitMQ, exchange repair.events, topic)
 
@@ -68,11 +68,16 @@ scripts/                генерация pb2-кода, тестовые зап
 
 ```sh
 sh scripts/demo.sh podman
+# или
+sh scripts/demo.sh docker
 ```
 
 Проверяются REST API Gateway, балансировка HAProxy, нагрузочный тест, валидация ввода,
 CRUD, SQL-схема, Redis, RabbitMQ, сети, backup/restore, failover, технический мониторинг
-и мониторинг ИБ с alert/warning. Docker Engine для демонстрации не требуется.
+и мониторинг ИБ с alert/warning. Docker Compose и Podman Compose поддерживаются одинаково
+и проверяются отдельными CI jobs.
+В командах ниже указан Podman; для Docker замените `CONTAINER_ENGINE=podman` на
+`CONTAINER_ENGINE=docker`.
 
 После запуска <https://localhost:8443/> открывает веб-интерфейс. Для доверия
 локальному CA импортируйте `.tls/ca.crt` в браузер. В интерфейсе можно
@@ -89,7 +94,7 @@ CRUD, SQL-схема, Redis, RabbitMQ, сети, backup/restore, failover, те�
   `repair-service`, `auth-service`, `user-service` и `notification-service`;
 - Linux-метрики через Node Exporter;
 - PostgreSQL, Redis, frontend Nginx и WAF через профильные экспортёры;
-- встроенные метрики RabbitMQ и Keycloak.
+- встроенные метрики RabbitMQ и Keycloak;
 - метрики Grafana и самого Prometheus.
 
 После `sh scripts/init_env.sh`, `sh scripts/init_tls.sh` и `podman compose up --build -d`
@@ -209,10 +214,10 @@ CONTAINER_ENGINE=podman sh scripts/demo_acl.sh
 ## TLS и ротация сертификатов
 
 `scripts/init_tls.sh` создаёт локальный CA, внешний сертификат с SAN
-`localhost`/`127.0.0.1`, отдельные server/client certificates для внутреннего mTLS и CRL
+`localhost`/`127.0.0.1`, отдельные сертификаты server/client для внутреннего mTLS и CRL
 в игнорируемом каталоге `.tls`. Пользовательский ingress публикуется на `8443`,
 административные интерфейсы — на TLS-портах `9443`–`9448`; прежние plain HTTP-порты
-на host не публикуются.
+на хост не публикуются.
 
 ```sh
 sh scripts/init_tls.sh
@@ -240,6 +245,6 @@ HA-профиля описаны в [docs/reliability.md](docs/reliability.md). 
 
 ```sh
 SKIP_BUILD=1 sh scripts/demo.sh podman
+# или
+SKIP_BUILD=1 sh scripts/demo.sh docker
 ```
-
-Мы все сможем и сдадим на отлично !! <3

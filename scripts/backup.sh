@@ -1,5 +1,5 @@
 #!/bin/sh
-# ДЗ 5: резервное копирование БД.
+# Резервное копирование PostgreSQL.
 # Дамп пишется в ./backups/ (смонтирован в контейнер postgres как /backups).
 # Расписание — cron на хосте, например ежедневно в 03:00:
 #   0 3 * * * /path/to/rail-repair-grpc/scripts/backup.sh

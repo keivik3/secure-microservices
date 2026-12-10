@@ -1,4 +1,5 @@
 import pathlib
+import re
 import subprocess
 import unittest
 
@@ -14,7 +15,9 @@ class StaticContractsTest(unittest.TestCase):
     def test_public_ingress_allows_role_update(self):
         nginx = read("services/frontend/nginx.conf")
         self.assertIn("GET|HEAD|POST|DELETE", nginx)
-        self.assertIn('@app.post("/api/admin/users/{username}/role")', read("services/api_gateway/main.py"))
+        gateway = read("services/api_gateway/main.py")
+        self.assertIn('@app.post("/api/admin/users/{username}/role")', gateway)
+        self.assertNotIn('@app.put("/api/admin/users/{username}/role")', gateway)
         self.assertIn('base="http://waf:8080"', read("scripts/demo_rbac.sh"))
 
     def test_grpc_services_do_not_use_plaintext_transport(self):
@@ -55,6 +58,15 @@ class StaticContractsTest(unittest.TestCase):
         self.assertIn("--maxmemory-policy", compose)
         self.assertIn("allkeys-lru", compose)
         self.assertIn("REDIS_PASSWORD", compose)
+
+    def test_env_example_covers_required_compose_secrets(self):
+        required = set(re.findall(r"\$\{([A-Z_]+):\?", read("docker-compose.yml")))
+        example = {
+            line.split("=", 1)[0]
+            for line in read(".env.example").splitlines()
+            if line and not line.startswith("#")
+        }
+        self.assertEqual(set(), required - example)
 
     def test_no_tracked_bytecode(self):
         tracked = subprocess.check_output(

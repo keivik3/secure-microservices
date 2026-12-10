@@ -1,21 +1,4 @@
-"""user_service — прослойка между central_server/gateway и auth_service.
-
-Порт internal/user из Go-версии: сам ничего не хранит, все вызовы
-делегирует в auth-service (там Keycloak). Нужен, чтобы цепочка вызова
-была многослойной: gateway -> central -> user -> auth -> keycloak.
-
-Реализованы 4 основных метода UserService (как в Go):
-  CreateUser, LoginUser, ValidateUser, RefreshUserToken.
-GetUserByID/UpdateUser/DeleteUser в proto-контракте есть, но в Go-версии
-не реализованы (данные пользователей живут в Keycloak) — здесь так же:
-gRPC вернёт UNIMPLEMENTED, и это осознанное решение.
-
-Переменные окружения:
-  PORT             — порт gRPC (по умолчанию 50053)
-  METRICS_PORT     — порт метрик Prometheus (по умолчанию 8013)
-  AUTH_SERVICE_URL — адрес auth-service (по умолчанию auth-service:8081)
-  GEN_PATH         — путь к сгенерированному pb2-коду
-"""
+"""gRPC-слой пользователей; хранение и аутентификацию делегирует Keycloak."""
 
 import logging
 import os
@@ -91,9 +74,7 @@ class MetricsInterceptor(grpc.ServerInterceptor):
 class UserService(user_pb2_grpc.UserServiceServicer):
 
     def __init__(self, auth_client):
-        self._auth = auth_client  # stub AuthService, как AuthClient в Go
-
-    # ---------- CreateUser -> auth.RegisterUser ----------
+        self._auth = auth_client
 
     def CreateUser(self, request, context):
         if not request.password:
@@ -105,13 +86,11 @@ class UserService(user_pb2_grpc.UserServiceServicer):
         ))
         logger.info("пользователь создан через auth-service: %s", request.username)
         return user_pb2.CreateUserResponse(
-            id=0,  # id выдаёт Keycloak, наружу не пробрасываем (как в Go)
+            id=0,  # id остаётся внутренним идентификатором Keycloak
             accessToken=resp.accessToken,
             expiresIn=resp.expiresIn,
             refreshToken=resp.refreshToken,
         )
-
-    # ---------- LoginUser -> auth.Login ----------
 
     def LoginUser(self, request, context):
         resp = self._auth.Login(auth_pb.UserAuth(
@@ -126,15 +105,11 @@ class UserService(user_pb2_grpc.UserServiceServicer):
             expiresIn=resp.expiresIn,
         )
 
-    # ---------- ValidateUser -> auth.ValidateToken ----------
-
     def ValidateUser(self, request, context):
         resp = self._auth.ValidateToken(auth_pb.TokenRequest(
             accessToken=request.accessToken,
         ))
         return user_pb2.RoleResponse(role=resp.role)
-
-    # ---------- RefreshUserToken -> auth.RefreshToken ----------
 
     def RefreshUserToken(self, request, context):
         resp = self._auth.RefreshToken(auth_pb.RefreshTokenRequest(
