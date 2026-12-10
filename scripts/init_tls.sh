@@ -12,6 +12,19 @@ command -v openssl >/dev/null 2>&1 || {
 
 umask 077
 mkdir -p "$tls_dir/newcerts" "$tls_dir/archive"
+
+if [ -f "$tls_dir/ca.crt" ] && \
+    ! openssl x509 -in "$tls_dir/ca.crt" -noout -text | grep -q 'Certificate Sign'; then
+    echo "Локальный CA без keyCertSign устарел; перевыпускаю локальную цепочку"
+    rm -f "$tls_dir/ca.key" "$tls_dir/ca.crt" "$tls_dir/ca.crl" \
+        "$tls_dir/server.key" "$tls_dir/server.crt" "$tls_dir/server.csr" \
+        "$tls_dir/internal-server.key" "$tls_dir/internal-server.crt" \
+        "$tls_dir/internal-server.csr" "$tls_dir/client.key" "$tls_dir/client.crt" \
+        "$tls_dir/client.csr" "$tls_dir/index.txt" "$tls_dir/index.txt.attr" \
+        "$tls_dir/serial" "$tls_dir/crlnumber"
+    find "$tls_dir/newcerts" -type f -delete
+fi
+
 [ -f "$tls_dir/index.txt" ] || : > "$tls_dir/index.txt"
 [ -f "$tls_dir/serial" ] || printf '1000\n' > "$tls_dir/serial"
 [ -f "$tls_dir/crlnumber" ] || printf '1000\n' > "$tls_dir/crlnumber"
@@ -19,6 +32,9 @@ mkdir -p "$tls_dir/newcerts" "$tls_dir/archive"
 if [ ! -f "$tls_dir/ca.key" ] || [ ! -f "$tls_dir/ca.crt" ]; then
     openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -sha256 \
         -subj '/CN=Rail Repair Local CA' \
+        -addext 'basicConstraints=critical,CA:TRUE' \
+        -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+        -addext 'subjectKeyIdentifier=hash' \
         -keyout "$tls_dir/ca.key" -out "$tls_dir/ca.crt" >/dev/null 2>&1
 fi
 
