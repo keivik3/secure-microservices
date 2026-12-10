@@ -1,18 +1,24 @@
-name: Docker demo
+name: Podman demo
 on: [pull_request]
 permissions: {contents: read}
 
 jobs:
-  docker:
+  podman:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+          python -m pip install --disable-pip-version-check pip-audit podman-compose
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          export CONTAINER_SOCKET="$XDG_RUNTIME_DIR/podman/podman.sock"
+          mkdir -p "$(dirname "$CONTAINER_SOCKET")"
+          podman system service --time=0 "unix://$CONTAINER_SOCKET" >/tmp/podman-service.log 2>&1 &
           sh scripts/init_env.sh
-          docker compose config --quiet
-          python -m pip install --disable-pip-version-check pip-audit
+          podman compose config --quiet
           for requirements in services/*/requirements.txt; do
             pip-audit -r "$requirements"
           done
-          sh scripts/demo.sh docker
+          sh scripts/demo.sh podman

@@ -43,7 +43,7 @@ echo "=== 1. gRPC service discovery ==="
 services=""
 attempt=1
 while [ "$attempt" -le 30 ]; do
-    services="$(grpc repair-service:50054 list 2>/dev/null || true)"
+    services="$(grpc repair-service:50054 list 2>&1 || true)"
     if printf '%s\n' "$services" | grep -q '^repair.RepairService$'; then
         break
     fi

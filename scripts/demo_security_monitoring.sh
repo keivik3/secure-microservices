@@ -12,7 +12,7 @@ set +a
 command -v curl >/dev/null 2>&1 || fail "curl не найден"
 command -v python3 >/dev/null 2>&1 || fail "python3 не найден"
 
-if [ "$CONTAINER_ENGINE" = podman ]; then
+if [ "$CONTAINER_ENGINE" = podman ] && [ -z "${CONTAINER_SOCKET:-}" ]; then
     CONTAINER_SOCKET="$(container info --format '{{.Host.RemoteSocket.Path}}')"
     CONTAINER_SOCKET="${CONTAINER_SOCKET#unix://}"
     export CONTAINER_SOCKET
