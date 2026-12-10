@@ -53,6 +53,8 @@ class StaticContractsTest(unittest.TestCase):
         rabbitmq = read("infrastructure/rabbitmq/rabbitmq.conf")
         self.assertIn("listeners.tcp = none", rabbitmq)
         self.assertIn("/var/lib/rabbitmq/tls/server.key", rabbitmq)
+        self.assertNotIn("cluster_formation", rabbitmq)
+        self.assertIn("cluster_formation", read("infrastructure/rabbitmq/rabbitmq-ha.conf"))
         self.assertIn("-m 600", read("infrastructure/rabbitmq/entrypoint.sh"))
 
     def test_postgres_failover_is_automatic(self):

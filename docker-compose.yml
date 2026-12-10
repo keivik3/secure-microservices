@@ -851,7 +851,7 @@ services:
       <<: *rabbitmq-ha-environment
       RABBITMQ_NODENAME: rabbit@rabbitmq-ha-master
     volumes:
-      - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./infrastructure/rabbitmq/rabbitmq-ha.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
       - ./.tls/runtime/grpc:/run/data-tls:ro
       - type: volume
@@ -867,7 +867,7 @@ services:
       <<: *rabbitmq-ha-environment
       RABBITMQ_NODENAME: rabbit@rabbitmq-ha-standby-1
     volumes:
-      - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./infrastructure/rabbitmq/rabbitmq-ha.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
       - ./.tls/runtime/grpc:/run/data-tls:ro
       - type: volume
@@ -883,7 +883,7 @@ services:
       <<: *rabbitmq-ha-environment
       RABBITMQ_NODENAME: rabbit@rabbitmq-ha-standby-2
     volumes:
-      - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./infrastructure/rabbitmq/rabbitmq-ha.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
       - ./.tls/runtime/grpc:/run/data-tls:ro
       - type: volume
