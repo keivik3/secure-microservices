@@ -1,5 +1,5 @@
-grpcio>=1.60
-grpcio-reflection>=1.60
-protobuf>=7.35
-python-keycloak>=5.0
-prometheus-client>=0.20
+grpcio==1.85.1
+grpcio-reflection==1.85.1
+protobuf==7.36.2
+python-keycloak==7.1.1
+prometheus-client==0.22.1
