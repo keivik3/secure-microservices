@@ -22,6 +22,18 @@ export COMPOSE_PROFILES
 
 echo "=== 1. Запуск Graylog и сборщика логов ==="
 security_services="security-mongodb security-opensearch graylog security-alert-receiver security-log-agent security-probe security-management-gateway"
+recreate_security=0
+for service in security-opensearch graylog; do
+    container_id="$(service_container_id "$service")"
+    [ -n "$container_id" ] || continue
+    oom_killed="$(container inspect "$container_id" --format '{{.State.OOMKilled}}')"
+    [ "$oom_killed" = true ] && recreate_security=1
+done
+if [ "$recreate_security" -eq 1 ]; then
+    echo "Обнаружен прошлый OOMKill; пересоздаём контейнеры мониторинга ИБ"
+    remove_services security-log-agent security-management-gateway graylog \
+        security-opensearch security-mongodb security-alert-receiver
+fi
 running_services="$(container ps \
     --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
     --format '{{.Label "com.docker.compose.service"}}')"
@@ -134,6 +146,29 @@ pass "Prometheus видит Graylog, MongoDB, OpenSearch и Vector"
 wait_event_processor "$warning_id"
 wait_event_processor "$alert_id"
 pass "Graylog event processors готовы к проверке текущих событий"
+
+attempt=1
+while [ "$attempt" -le 30 ]; do
+    if printf '%s' "$KEYCLOAK_ADMIN_PASSWORD" | compose exec -T api-gateway python -c '
+import json
+import sys
+import urllib.request
+
+request = urllib.request.Request(
+    "http://127.0.0.1:8000/api/auth/login",
+    data=json.dumps({"username": "admin", "password": sys.stdin.read()}).encode(),
+    headers={"Content-Type": "application/json"},
+)
+response = json.load(urllib.request.urlopen(request, timeout=10))
+raise SystemExit("access_token" not in response)
+' >/dev/null 2>&1; then
+        break
+    fi
+    [ "$attempt" -lt 30 ] || fail "путь API Gateway -> Auth Service -> Keycloak не готов"
+    sleep 2
+    attempt=$((attempt + 1))
+done
+pass "аутентификация готова к проверке warning"
 
 echo "=== 3. Warning: три неуспешных входа за 30 секунд ==="
 for _attempt in 1 2 3; do

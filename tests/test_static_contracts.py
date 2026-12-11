@@ -38,7 +38,19 @@ class StaticContractsTest(unittest.TestCase):
         demo = read("scripts/demo.sh")
         self.assertIn("sh scripts/demo_security_monitoring.sh", demo)
         self.assertIn('CONTAINER_ENGINE:-podman', demo)
-        self.assertIn("event_processor_state", read("scripts/demo_security_monitoring.sh"))
+        self.assertIn("stop_security_profile", demo)
+        security_demo = read("scripts/demo_security_monitoring.sh")
+        self.assertIn("event_processor_state", security_demo)
+        self.assertIn("аутентификация готова", security_demo)
+        self.assertIn("State.OOMKilled", security_demo)
+
+    def test_defense_guide_covers_every_stage(self):
+        guide = read("docs/DEFENSE.md")
+        for stage in range(1, 11):
+            self.assertRegex(guide, rf"(?m)^\| {stage}(?:[.-])")
+        frontend = read("services/frontend/index.html")
+        self.assertNotIn("http://127.0.0.1:9091", frontend)
+        self.assertIn("https://127.0.0.1:9444/", frontend)
 
     def test_monitoring_has_waf_and_grafana_targets(self):
         prometheus = read("prometheus.yml")
