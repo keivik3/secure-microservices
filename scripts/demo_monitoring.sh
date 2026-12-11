@@ -33,7 +33,7 @@ targets = payload["data"]["activeTargets"]
 expected = {
     "api-gateway", "auth-service", "central-server", "haproxy", "keycloak", "linux",
     "grafana", "nginx", "notification-service", "postgresql", "prometheus", "rabbitmq",
-    "redis", "repair-service", "user-service", "waf",
+    "redis", "repair-service", "security-components", "user-service", "waf",
 }
 states = {target["labels"]["job"]: target["health"] for target in targets}
 missing = expected - states.keys()
@@ -55,7 +55,7 @@ print("UP: " + ", ".join(sorted(expected)))
     sleep 2
     attempt=$((attempt + 1))
 done
-pass "16 jobs и обе реплики API Gateway доступны"
+pass "17 jobs и обе реплики API Gateway доступны"
 
 echo "=== 3. Собственные метрики ==="
 attempt=1

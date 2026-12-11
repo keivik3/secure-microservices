@@ -56,6 +56,16 @@ if [ ! -f "$tls_dir/internal-server.key" ] || [ ! -f "$tls_dir/internal-server.c
     rm -f "$tls_dir/internal-server.csr"
 fi
 
+if ! openssl x509 -in "$tls_dir/internal-server.crt" -noout -text | grep -q 'DNS:postgres'; then
+    rm -f "$tls_dir/internal-server.key" "$tls_dir/internal-server.crt"
+    openssl req -new -newkey rsa:2048 -nodes -sha256 \
+        -subj '/CN=rail-repair-internal' \
+        -keyout "$tls_dir/internal-server.key" -out "$tls_dir/internal-server.csr" >/dev/null 2>&1
+    openssl ca -batch -config "$config" -extensions internal_server_cert \
+        -in "$tls_dir/internal-server.csr" -out "$tls_dir/internal-server.crt" >/dev/null 2>&1
+    rm -f "$tls_dir/internal-server.csr"
+fi
+
 if [ ! -f "$tls_dir/client.key" ] || [ ! -f "$tls_dir/client.crt" ]; then
     openssl req -new -newkey rsa:2048 -nodes -sha256 \
         -subj '/CN=rail-repair-grpc-client' \

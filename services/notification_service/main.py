@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import ssl
 import time
 
 import pika
@@ -82,10 +83,14 @@ def run() -> None:
         os.getenv("RABBITMQ_USER", "app"),
         os.environ["RABBITMQ_PASS"],
     )
+    host = os.getenv("RABBITMQ_HOST", "localhost")
     params = pika.ConnectionParameters(
-        host=os.getenv("RABBITMQ_HOST", "localhost"),
-        port=int(os.getenv("RABBITMQ_PORT", "5672")),
+        host=host,
+        port=int(os.getenv("RABBITMQ_PORT", "5671")),
         credentials=credentials,
+        ssl_options=pika.SSLOptions(
+            ssl.create_default_context(cafile="/run/grpc-tls/ca.crt"), host,
+        ),
         connection_attempts=3,
         retry_delay=2,
     )

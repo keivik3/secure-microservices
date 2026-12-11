@@ -3,6 +3,15 @@ import os
 import socket
 import time
 
+from prometheus_client import Gauge, start_http_server
+
+
+COMPONENT_UP = Gauge(
+    "security_component_up",
+    "Whether a security-monitoring component accepts connections.",
+    ("component",),
+)
+
 
 def parse_targets(value):
     targets = []
@@ -15,6 +24,7 @@ def parse_targets(value):
 
 targets = parse_targets(os.environ["SECURITY_PROBE_TARGETS"])
 interval = int(os.getenv("SECURITY_PROBE_INTERVAL", "5"))
+start_http_server(int(os.getenv("METRICS_PORT", "8014")))
 states = {}
 
 while True:
@@ -24,6 +34,7 @@ while True:
                 available = True
         except OSError:
             available = False
+        COMPONENT_UP.labels(service).set(available)
 
         if states.get(service, True) and not available:
             print(json.dumps({

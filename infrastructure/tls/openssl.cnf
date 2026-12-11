@@ -40,6 +40,14 @@ DNS.1 = central-server
 DNS.2 = repair-service
 DNS.3 = user-service
 DNS.4 = auth-service
+DNS.5 = postgres
+DNS.6 = postgres-ha-master
+DNS.7 = postgres-ha-standby
+DNS.8 = redis
+DNS.9 = rabbitmq
+DNS.10 = rabbitmq-ha-master
+DNS.11 = rabbitmq-ha-standby-1
+DNS.12 = rabbitmq-ha-standby-2
 
 [client_cert]
 basicConstraints = critical,CA:false

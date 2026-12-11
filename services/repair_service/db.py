@@ -39,6 +39,8 @@ def init_db(retries: int = 10, delay: int = 3) -> None:
                 password=os.environ["POSTGRES_PASSWORD"],
                 connect_timeout=3,
                 target_session_attrs="read-write",
+                sslmode="verify-full",
+                sslrootcert="/run/grpc-tls/ca.crt",
             )
             break
         except psycopg2.OperationalError as e:

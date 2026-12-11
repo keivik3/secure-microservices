@@ -44,6 +44,21 @@ def find(items, title):
     return next((item for item in items if item.get("title") == title), None)
 
 
+def contains(actual, expected):
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and all(
+            key in actual and contains(actual[key], value)
+            for key, value in expected.items()
+        )
+    if isinstance(expected, list):
+        return (
+            isinstance(actual, list)
+            and len(actual) == len(expected)
+            and all(contains(left, right) for left, right in zip(actual, expected))
+        )
+    return actual == expected
+
+
 def ensure_input():
     title = "Container logs GELF TCP"
     existing = find(request("/system/inputs").get("inputs", []), title)
@@ -129,7 +144,7 @@ def event_payload(title, description, priority, query, threshold, tags, notifica
                 "stream_categories": [],
                 "filters": [],
                 "group_by": [],
-                "series": [{"type": "count", "id": "count", "field": ""}],
+                "series": [{"type": "count", "id": "count", "field": None}],
                 "conditions": {
                     "expression": {
                         "expr": ">=",
@@ -159,6 +174,8 @@ def ensure_event(title, payload):
     existing = find(items, title)
     if existing:
         entity = payload["entity"]
+        if contains(existing, entity):
+            return existing["id"]
         entity["id"] = existing["id"]
         request(f"/events/definitions/{existing['id']}", "PUT", entity)
         return existing["id"]
