@@ -13,7 +13,7 @@ sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen
 from proto.auth import auth_pb2 as auth_pb
 from proto.auth import auth_pb2_grpc as auth_pbg
 from proto.user import user_pb2, user_pb2_grpc
-from services.common.grpc_metrics import MetricsInterceptor
+from services.common.grpc_metrics import GrpcInterceptor
 from services.common.grpc_tls import add_secure_port, secure_channel
 
 logging.basicConfig(
@@ -38,13 +38,6 @@ DURATION = Histogram(
 )
 
 
-def auth_call(method, request, context):
-    try:
-        return method(request)
-    except grpc.RpcError as error:
-        context.abort(error.code(), error.details() or "auth-service request failed")
-
-
 class UserService(user_pb2_grpc.UserServiceServicer):
 
     def __init__(self, auth_client):
@@ -53,11 +46,11 @@ class UserService(user_pb2_grpc.UserServiceServicer):
     def CreateUser(self, request, context):
         if not request.password:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "password не может быть пустым")
-        resp = auth_call(self._auth.RegisterUser, auth_pb.RegisterUserRequest(
+        resp = self._auth.RegisterUser(auth_pb.RegisterUserRequest(
             username=request.username,
             email=request.email,
             password=request.password,
-        ), context)
+        ))
         logger.info("пользователь создан через auth-service: %s", request.username)
         return user_pb2.CreateUserResponse(
             id=0,
@@ -67,11 +60,11 @@ class UserService(user_pb2_grpc.UserServiceServicer):
         )
 
     def LoginUser(self, request, context):
-        resp = auth_call(self._auth.Login, auth_pb.UserAuth(
+        resp = self._auth.Login(auth_pb.UserAuth(
             username=request.username,
             email=request.email,
             password=request.password,
-        ), context)
+        ))
         logger.info("login через auth-service: %s", request.username)
         return user_pb2.UserLoginResponse(
             accessToken=resp.accessToken,
@@ -80,15 +73,15 @@ class UserService(user_pb2_grpc.UserServiceServicer):
         )
 
     def ValidateUser(self, request, context):
-        resp = auth_call(self._auth.ValidateToken, auth_pb.TokenRequest(
+        resp = self._auth.ValidateToken(auth_pb.TokenRequest(
             accessToken=request.accessToken,
-        ), context)
+        ))
         return user_pb2.RoleResponse(role=resp.role)
 
     def RefreshUserToken(self, request, context):
-        resp = auth_call(self._auth.RefreshToken, auth_pb.RefreshTokenRequest(
+        resp = self._auth.RefreshToken(auth_pb.RefreshTokenRequest(
             refreshToken=request.refreshToken,
-        ), context)
+        ))
         return user_pb2.RefreshUserTokenResponse(
             accessToken=resp.accessToken,
             refreshToken=resp.refreshToken,
@@ -96,10 +89,10 @@ class UserService(user_pb2_grpc.UserServiceServicer):
         )
 
     def SetUserRole(self, request, context):
-        response = auth_call(self._auth.SetUserRole, auth_pb.SetUserRoleRequest(
+        response = self._auth.SetUserRole(auth_pb.SetUserRoleRequest(
             username=request.username,
             role=request.role,
-        ), context)
+        ))
         return user_pb2.SetUserRoleResponse(
             username=response.username,
             role=response.role,
@@ -112,7 +105,7 @@ def serve() -> None:
 
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=10),
-        interceptors=(MetricsInterceptor(REQUESTS, DURATION),),
+        interceptors=(GrpcInterceptor(REQUESTS, DURATION),),
     )
     user_pb2_grpc.add_UserServiceServicer_to_server(UserService(auth_client), server)
     reflection.enable_server_reflection(
