@@ -64,17 +64,22 @@ class StaticContractsTest(unittest.TestCase):
             source = read(path)
             self.assertNotIn("grpc.insecure_channel", source, path)
             self.assertNotIn("add_insecure_port", source, path)
-        for path in ("services/auth_service/main.py", "services/user_service/main.py"):
+        for path in (
+            "services/auth_service/main.py",
+            "services/user_service/main.py",
+            "services/repair_service/main.py",
+        ):
             source = read(path)
-            self.assertIn("from services.common.grpc_metrics import MetricsInterceptor", source)
-            self.assertNotIn("class MetricsInterceptor", source)
+            self.assertIn("from services.common.grpc_metrics import GrpcInterceptor", source)
+            self.assertIn("interceptors=(GrpcInterceptor(REQUESTS, DURATION),)", source)
+            self.assertNotIn("class GrpcInterceptor", source)
 
     def test_user_service_preserves_auth_error_codes(self):
         source = read("services/user_service/main.py")
-        self.assertIn("def auth_call(method, request, context):", source)
-        self.assertIn("context.abort(error.code(),", source)
-        for method in ("RegisterUser", "Login", "ValidateToken", "RefreshToken", "SetUserRole"):
-            self.assertIn(f"auth_call(self._auth.{method}", source)
+        self.assertNotIn("def auth_call", source)
+        interceptor = read("services/common/grpc_metrics.py")
+        self.assertIn("context.abort(status, error.details()", interceptor)
+        self.assertIn("if context.code() is None:", interceptor)
 
     def test_gateway_connects_directly_to_domain_services(self):
         gateway = read("services/api_gateway/main.py")
