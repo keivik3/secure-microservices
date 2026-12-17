@@ -21,11 +21,13 @@ from proto.user import user_pb2_grpc as user_pbg
 from services.common.grpc_tls import secure_channel
 
 REPAIR_SERVICE_URL = os.getenv("REPAIR_SERVICE_URL", "repair-service:50054")
+USER_SERVICE_URL = os.getenv("USER_SERVICE_URL", "user-service:50053")
 ENABLE_DOCS = os.getenv("ENABLE_DOCS", "false").lower() == "true"
 
-channel = secure_channel(REPAIR_SERVICE_URL)
-client = pbg.RepairServiceStub(channel)
-user_client = user_pbg.UserServiceStub(channel)
+repair_channel = secure_channel(REPAIR_SERVICE_URL)
+user_channel = secure_channel(USER_SERVICE_URL)
+client = pbg.RepairServiceStub(repair_channel)
+user_client = user_pbg.UserServiceStub(user_channel)
 logger = logging.getLogger("api.gateway")
 bearer = HTTPBearer(auto_error=False)
 app = FastAPI(
@@ -192,9 +194,10 @@ def auth_json(response, role: str) -> dict:
 @app.get("/api/health")
 def health():
     try:
-        grpc.channel_ready_future(channel).result(timeout=2)
+        for channel in (repair_channel, user_channel):
+            grpc.channel_ready_future(channel).result(timeout=2)
     except grpc.FutureTimeoutError as error:
-        raise HTTPException(503, "repair service unavailable") from error
+        raise HTTPException(503, "upstream service unavailable") from error
     return {"status": "ok"}
 
 

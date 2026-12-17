@@ -34,7 +34,7 @@ services:
       dockerfile: ./services/api_gateway/Dockerfile
     entrypoint: ["python", "/probe/security_probe.py"]
     environment:
-      SECURITY_PROBE_TARGETS: api-gateway=api-gateway:8000,api-gateway-2=api-gateway-2:8000,central-server=central-server:50051,repair-service=repair-service:50054,postgres=postgres:5432,redis=redis:6379,rabbitmq=rabbitmq:5671,graylog=graylog:9000,mongodb=security-mongodb:27017,opensearch=security-opensearch:9200,vector=security-log-agent:8686
+      SECURITY_PROBE_TARGETS: api-gateway=api-gateway:8000,api-gateway-2=api-gateway-2:8000,repair-service=repair-service:50054,user-service=user-service:50053,postgres=postgres:5432,redis=redis:6379,rabbitmq=rabbitmq:5671,graylog=graylog:9000,mongodb=security-mongodb:27017,opensearch=security-opensearch:9200,vector=security-log-agent:8686
       SECURITY_PROBE_INTERVAL: "5"
       METRICS_PORT: "8014"
     volumes:

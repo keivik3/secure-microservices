@@ -15,10 +15,6 @@ scrape_configs:
     static_configs:
       - targets: [haproxy:8404]
 
-  - job_name: central-server
-    static_configs:
-      - targets: [central-server:8010]
-
   - job_name: repair-service
     static_configs:
       - targets: [repair-service:8010]

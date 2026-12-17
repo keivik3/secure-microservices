@@ -16,10 +16,13 @@ x-api-gateway: &api-gateway
     context: .
     dockerfile: ./services/api_gateway/Dockerfile
   depends_on:
-    central-server:
+    repair-service:
+      condition: service_healthy
+    user-service:
       condition: service_healthy
   environment:
-    REPAIR_SERVICE_URL: central-server:50051
+    REPAIR_SERVICE_URL: repair-service:50054
+    USER_SERVICE_URL: user-service:50053
     ENABLE_DOCS: "true"
   expose:
     - "8000"
@@ -357,43 +360,6 @@ services:
       - ALL
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 8081), 2); s.close()"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-    networks:
-      - app-net
-
-  central-server:
-    build:
-      context: .
-      dockerfile: ./services/central_server/Dockerfile
-    depends_on:
-      user-service:
-        condition: service_healthy
-      repair-service:
-        condition: service_healthy
-    environment:
-      PORT: "50051"
-      METRICS_PORT: "8010"
-      USER_SERVICE_URL: user-service:50053
-      REPAIR_SERVICE_URL: repair-service:50054
-      RATE_LIMIT_RPS: "5"
-      RATE_LIMIT_BURST: "50"
-    expose:
-      - "50051"
-      - "8010"
-    restart: unless-stopped
-    read_only: true
-    volumes:
-      - ./.tls/runtime/grpc:/run/grpc-tls:ro
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    healthcheck:
-      test: ["CMD", "python", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 50051), 2); s.close()"]
       interval: 5s
       timeout: 3s
       retries: 12
