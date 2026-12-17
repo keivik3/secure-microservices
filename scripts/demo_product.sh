@@ -52,8 +52,8 @@ trap cleanup EXIT INT TERM
 echo "=== 1. Доступность Repair Service ==="
 services="$(compose exec -T api-gateway python -c '
 import grpc
-from main import channel, pbg
-grpc.channel_ready_future(channel).result(timeout=10)
+from main import repair_channel, pbg
+grpc.channel_ready_future(repair_channel).result(timeout=10)
 print(pbg.RepairServiceStub.__name__.removesuffix("Stub"))
 ')"
 printf '%s\n' "$services"

@@ -36,7 +36,6 @@ class StaticContractsTest(unittest.TestCase):
     def test_grpc_services_do_not_use_plaintext_transport(self):
         for path in (
             "services/api_gateway/main.py",
-            "services/central_server/main.py",
             "services/user_service/main.py",
             "services/auth_service/main.py",
             "services/repair_service/main.py",
@@ -48,6 +47,17 @@ class StaticContractsTest(unittest.TestCase):
             source = read(path)
             self.assertIn("from services.common.grpc_metrics import MetricsInterceptor", source)
             self.assertNotIn("class MetricsInterceptor", source)
+
+    def test_gateway_connects_directly_to_domain_services(self):
+        gateway = read("services/api_gateway/main.py")
+        self.assertIn('REPAIR_SERVICE_URL = os.getenv', gateway)
+        self.assertIn('USER_SERVICE_URL = os.getenv', gateway)
+        self.assertIn("repair_channel = secure_channel(REPAIR_SERVICE_URL)", gateway)
+        self.assertIn("user_channel = secure_channel(USER_SERVICE_URL)", gateway)
+        self.assertNotIn("central-server", compose_source())
+        self.assertNotIn("central-server", read("prometheus.yml"))
+        self.assertNotIn("central_grpc", read("infrastructure/grafana/dashboards/application.json"))
+        self.assertEqual([], list((ROOT / "services/central_server").glob("*")))
 
     def test_full_demo_covers_security_monitoring(self):
         demo = read("scripts/demo.sh")

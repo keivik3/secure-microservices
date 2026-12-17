@@ -31,13 +31,13 @@ pass "Grafana и Prometheus доступны только через админ�
 echo "=== 3. Внутренний gRPC принимает только mTLS ==="
 compose exec -T api-gateway python -c '
 import grpc
-channel = grpc.insecure_channel("central-server:50051")
-try:
-    grpc.channel_ready_future(channel).result(timeout=2)
-except grpc.FutureTimeoutError:
-    pass
-else:
-    raise SystemExit("незашифрованный gRPC неожиданно подключился к central-server")
+for target in ("repair-service:50054", "user-service:50053"):
+    channel = grpc.insecure_channel(target)
+    try:
+        grpc.channel_ready_future(channel).result(timeout=2)
+    except grpc.FutureTimeoutError:
+        continue
+    raise SystemExit(f"незашифрованный gRPC неожиданно подключился к {target}")
 '
 pass "незашифрованный gRPC отклонён; mTLS подтверждён healthcheck приложения"
 

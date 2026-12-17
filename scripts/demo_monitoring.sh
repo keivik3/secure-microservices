@@ -30,7 +30,7 @@ payload = json.load(urllib.request.urlopen(
 ))
 targets = payload["data"]["activeTargets"]
 expected = {
-    "api-gateway", "auth-service", "central-server", "haproxy", "keycloak", "linux",
+    "api-gateway", "auth-service", "haproxy", "keycloak", "linux",
     "grafana", "nginx", "notification-service", "postgresql", "prometheus", "rabbitmq",
     "redis", "repair-service", "security-components", "user-service", "waf",
 }
@@ -50,7 +50,7 @@ print("UP: " + ", ".join(sorted(expected)))
 '
 }
 retry 30 2 prometheus_ready || fail "не все цели Prometheus перешли в UP"
-pass "17 целей мониторинга и обе реплики API Gateway доступны"
+pass "16 целей мониторинга и обе реплики API Gateway доступны"
 
 echo "=== 3. Собственные метрики ==="
 metrics_ready() {
@@ -61,7 +61,6 @@ import urllib.request
 
 metrics = {
     "api_gateway_http_requests_total",
-    "central_grpc_requests_total",
     "repair_grpc_requests_total",
     "notification_broker_connected",
 }
@@ -74,7 +73,7 @@ for metric in sorted(metrics):
 '
 }
 retry 15 2 metrics_ready || fail "собственные метрики не найдены"
-pass "метрики API Gateway, Central, Repair и Notification Service собираются"
+pass "метрики API Gateway, Repair и Notification Service собираются"
 
 echo "=== 4. Дашборды Grafana ==="
 grafana_ready() {
