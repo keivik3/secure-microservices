@@ -93,6 +93,17 @@ sync_grafana_password() {
         "$GRAFANA_ADMIN_PASSWORD" >/dev/null
 }
 
+stop_security_profile() {
+    for service in security-log-agent security-management-gateway graylog \
+        security-opensearch security-mongodb security-alert-receiver; do
+        container_id="$(service_container_id "$service")"
+        [ -n "$container_id" ] || continue
+        running="$(container inspect "$container_id" --format '{{.State.Running}}')"
+        [ "$running" = true ] || continue
+        container stop "$container_id" >/dev/null
+    done
+}
+
 echo "=== 1/14. Сборка и запуск ==="
 sync_existing_postgres_password
 if [ "${SKIP_BUILD:-0}" = "1" ]; then
@@ -139,6 +150,7 @@ echo "=== 11/14. Бэкап и восстановление ==="
 sh scripts/demo_backup_restore.sh
 
 echo "=== 12/14. Failover PostgreSQL и RabbitMQ ==="
+stop_security_profile
 sh scripts/demo_ha.sh
 
 echo "=== 13/14. Мониторинг ИБ ==="
