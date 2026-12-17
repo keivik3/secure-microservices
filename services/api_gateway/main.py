@@ -4,8 +4,9 @@ import logging
 import time
 
 import grpc
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import RedirectResponse, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google.protobuf.json_format import MessageToDict
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
@@ -37,6 +38,30 @@ app = FastAPI(
     openapi_url="/openapi.json" if ENABLE_DOCS else None,
 )
 
+FIELD_NAMES = {
+    "comment": "Комментарий",
+    "crew": "Бригада",
+    "description": "Описание",
+    "defect_type": "Тип дефекта",
+    "email": "Электронная почта",
+    "planned_date": "Плановая дата",
+    "priority": "Приоритет",
+    "reporter": "Автор",
+    "role": "Роль",
+    "status": "Статус",
+    "track_section": "Участок пути",
+    "username": "Логин",
+}
+
+GRPC_ERRORS = {
+    grpc.StatusCode.INVALID_ARGUMENT: (400, "Проверьте заполненные поля"),
+    grpc.StatusCode.UNAUTHENTICATED: (401, "Сессия истекла. Войдите снова"),
+    grpc.StatusCode.PERMISSION_DENIED: (403, "Недостаточно прав"),
+    grpc.StatusCode.NOT_FOUND: (404, "Запрошенные данные не найдены"),
+    grpc.StatusCode.ALREADY_EXISTS: (409, "Не удалось выполнить регистрацию"),
+    grpc.StatusCode.FAILED_PRECONDITION: (409, "Операция недоступна в текущем состоянии"),
+}
+
 HTTP_REQUESTS = Counter(
     "api_gateway_http_requests_total",
     "HTTP requests handled by the API Gateway.",
@@ -47,6 +72,18 @@ HTTP_DURATION = Histogram(
     "HTTP request duration in seconds.",
     ("method", "route"),
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError):
+    logger.info("request validation failed: path=%s count=%d", request.url.path, len(error.errors()))
+    return JSONResponse(status_code=422, content={"detail": "Проверьте заполненные поля"})
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, error: Exception):
+    logger.exception("unhandled request error: path=%s", request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Не удалось выполнить запрос"})
 
 
 @app.middleware("http")
@@ -114,7 +151,7 @@ def root():
 def validate_text(value: str, field: str) -> str:
     value = value.strip()
     if not value:
-        raise HTTPException(status_code=400, detail=f"invalid {field}")
+        raise HTTPException(400, f"Заполните поле «{FIELD_NAMES[field]}»")
     return value
 
 
@@ -122,26 +159,19 @@ def enum_value(enum_type, value: str, field: str) -> int:
     try:
         return enum_type.Value(value.upper())
     except ValueError as error:
-        allowed = [name for name in enum_type.keys() if not name.endswith("UNSPECIFIED")]
-        raise HTTPException(400, f"invalid {field}; allowed: {allowed}") from error
+        raise HTTPException(400, f"Проверьте поле «{FIELD_NAMES[field]}»") from error
 
 
-def grpc_call(method, request):
+def grpc_call(method, request, unauthenticated_message=None):
     try:
         return method(request, timeout=20)
     except grpc.RpcError as error:
-        status = {
-            grpc.StatusCode.INVALID_ARGUMENT: 400,
-            grpc.StatusCode.UNAUTHENTICATED: 401,
-            grpc.StatusCode.PERMISSION_DENIED: 403,
-            grpc.StatusCode.NOT_FOUND: 404,
-            grpc.StatusCode.ALREADY_EXISTS: 409,
-            grpc.StatusCode.FAILED_PRECONDITION: 409,
-        }.get(error.code())
-        if status is not None:
-            raise HTTPException(status, error.details() or "request rejected") from error
-        logger.warning("upstream RPC failed: code=%s details=%s", error.code(), error.details())
-        raise HTTPException(503, "upstream service unavailable") from error
+        code = error.code()
+        status, message = GRPC_ERRORS.get(code, (503, "Сервис временно недоступен"))
+        if code == grpc.StatusCode.UNAUTHENTICATED and unauthenticated_message:
+            message = unauthenticated_message
+        logger.warning("upstream RPC failed: code=%s", getattr(code, "name", "UNKNOWN"))
+        raise HTTPException(status, message) from error
 
 
 def message_json(message) -> dict:
@@ -162,7 +192,7 @@ def list_request(status: str, priority: str, track_section: str,
 def role_for_token(access_token: str) -> str:
     response = grpc_call(user_client.ValidateUser, user_pb.TokenRequest(accessToken=access_token))
     if response.role not in {"viewer", "operator", "admin"}:
-        raise HTTPException(403, "user has no application role")
+        raise HTTPException(403, "Недостаточно прав")
     return response.role
 
 
@@ -170,14 +200,14 @@ def current_role(
     credentials: HTTPAuthorizationCredentials = Depends(bearer),
 ) -> str:
     if credentials is None:
-        raise HTTPException(401, "Bearer token required", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(401, "Необходимо войти", headers={"WWW-Authenticate": "Bearer"})
     return role_for_token(credentials.credentials)
 
 
 def require_roles(*allowed_roles):
     def check(role: str = Depends(current_role)) -> str:
         if role not in allowed_roles:
-            raise HTTPException(403, f"required role: {', '.join(allowed_roles)}")
+            raise HTTPException(403, "Недостаточно прав")
         return role
     return check
 
@@ -197,7 +227,7 @@ def health():
         for channel in (repair_channel, user_channel):
             grpc.channel_ready_future(channel).result(timeout=2)
     except grpc.FutureTimeoutError as error:
-        raise HTTPException(503, "upstream service unavailable") from error
+        raise HTTPException(503, "Сервис временно недоступен") from error
     return {"status": "ok"}
 
 
@@ -213,10 +243,14 @@ def register_user(body: RegisterUser):
 
 @app.post("/api/auth/login")
 def login_user(body: LoginUser):
-    response = grpc_call(user_client.LoginUser, user_pb.UserLoginRequest(
-        username=validate_text(body.username, "username"),
-        password=body.password,
-    ))
+    response = grpc_call(
+        user_client.LoginUser,
+        user_pb.UserLoginRequest(
+            username=validate_text(body.username, "username"),
+            password=body.password,
+        ),
+        unauthenticated_message="Неверный логин или пароль",
+    )
     return auth_json(response, role_for_token(response.accessToken))
 
 

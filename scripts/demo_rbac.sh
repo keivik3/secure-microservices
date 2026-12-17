@@ -41,6 +41,15 @@ def request(path, method="GET", data=None, token=None, base=BASE):
         return error.code, payload
 
 admin_password = __import__("sys").stdin.read()
+status, error = request("/api/tickets")
+assert status == 401 and error == {"detail": "Необходимо войти"}, (status, error)
+
+status, error = request("/api/auth/login", "POST", {
+    "username": "admin",
+    "password": "wrong-password",
+})
+assert status == 401 and error == {"detail": "Неверный логин или пароль"}, (status, error)
+
 status, admin = request("/api/auth/login", "POST", {
     "username": "admin",
     "password": admin_password,
@@ -61,14 +70,14 @@ viewer_token = viewer["access_token"]
 
 status, _ = request("/api/tickets", token=viewer_token)
 assert status == 200, status
-status, _ = request("/api/tickets", "POST", {
+status, error = request("/api/tickets", "POST", {
     "track_section": "RBAC viewer",
     "defect_type": "RAIL",
     "description": "viewer не может создавать",
     "priority": "LOW",
     "reporter": username,
 }, viewer_token)
-assert status == 403, status
+assert status == 403 and error == {"detail": "Недостаточно прав"}, (status, error)
 print("[PASS] viewer может читать, но не может создавать")
 
 status, _ = request(
@@ -90,8 +99,8 @@ status, ticket = request("/api/tickets", "POST", {
 }, operator_token)
 assert status == 201, (status, ticket)
 ticket_id = ticket["id"]
-status, _ = request(f"/api/tickets/{ticket_id}", "DELETE", token=operator_token)
-assert status == 403, status
+status, error = request(f"/api/tickets/{ticket_id}", "DELETE", token=operator_token)
+assert status == 403 and error == {"detail": "Недостаточно прав"}, (status, error)
 print("[PASS] operator может создавать, но не может удалять")
 
 status, _ = request(f"/api/admin/users/{username}/role", "POST", {"role": "admin"}, admin_token)

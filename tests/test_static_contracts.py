@@ -32,6 +32,27 @@ class StaticContractsTest(unittest.TestCase):
         rbac_demo = read("scripts/demo_rbac.sh")
         self.assertIn('base="http://waf:8080"', rbac_demo)
         self.assertNotIn('"PUT"', rbac_demo)
+        frontend = read("services/frontend/index.html") + read("services/frontend/app.js")
+        self.assertNotIn("Создать viewer", frontend)
+        self.assertNotIn("ролью viewer", frontend)
+
+    def test_user_messages_hide_internal_details(self):
+        gateway = read("services/api_gateway/main.py")
+        for text in (
+            "error.details()",
+            "invalid {field}",
+            "required role",
+            "Bearer token required",
+            "upstream service unavailable",
+        ):
+            self.assertNotIn(text, gateway)
+        self.assertIn("RequestValidationError", gateway)
+        self.assertIn("GRPC_ERRORS", gateway)
+
+        frontend = read("services/frontend/index.html") + read("services/frontend/app.js")
+        for text in ("RBAC", "inspector_demo", "HTTP ${response.status}", "Роль: ${state.role}"):
+            self.assertNotIn(text, frontend)
+        self.assertIn('viewer: "Читатель"', frontend)
 
     def test_grpc_services_do_not_use_plaintext_transport(self):
         for path in (
@@ -47,6 +68,13 @@ class StaticContractsTest(unittest.TestCase):
             source = read(path)
             self.assertIn("from services.common.grpc_metrics import MetricsInterceptor", source)
             self.assertNotIn("class MetricsInterceptor", source)
+
+    def test_user_service_preserves_auth_error_codes(self):
+        source = read("services/user_service/main.py")
+        self.assertIn("def auth_call(method, request, context):", source)
+        self.assertIn("context.abort(error.code(),", source)
+        for method in ("RegisterUser", "Login", "ValidateToken", "RefreshToken", "SetUserRole"):
+            self.assertIn(f"auth_call(self._auth.{method}", source)
 
     def test_gateway_connects_directly_to_domain_services(self):
         gateway = read("services/api_gateway/main.py")
