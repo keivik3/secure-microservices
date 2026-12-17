@@ -206,7 +206,7 @@ document.querySelector("#register-form").addEventListener("submit", async (event
     });
     setSession(session);
     await loadTickets();
-    showNotice("Пользователь создан с ролью viewer");
+    showNotice("Регистрация выполнена");
   } catch (error) { showNotice(error.message, true); }
 });
 

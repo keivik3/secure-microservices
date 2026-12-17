@@ -32,6 +32,9 @@ class StaticContractsTest(unittest.TestCase):
         rbac_demo = read("scripts/demo_rbac.sh")
         self.assertIn('base="http://waf:8080"', rbac_demo)
         self.assertNotIn('"PUT"', rbac_demo)
+        frontend = read("services/frontend/index.html") + read("services/frontend/app.js")
+        self.assertNotIn("Создать viewer", frontend)
+        self.assertNotIn("ролью viewer", frontend)
 
     def test_grpc_services_do_not_use_plaintext_transport(self):
         for path in (
