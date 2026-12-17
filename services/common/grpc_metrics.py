@@ -3,7 +3,7 @@ import time
 import grpc
 
 
-class MetricsInterceptor(grpc.ServerInterceptor):
+class GrpcInterceptor(grpc.ServerInterceptor):
     def __init__(self, requests, duration):
         self._requests = requests
         self._duration = duration
@@ -20,7 +20,9 @@ class MetricsInterceptor(grpc.ServerInterceptor):
             try:
                 return handler.unary_unary(request, context)
             except grpc.RpcError as error:
-                status = error.code()
+                status = context.code() or error.code() or grpc.StatusCode.UNKNOWN
+                if context.code() is None:
+                    context.abort(status, error.details() or "upstream service error")
                 raise
             except Exception:
                 status = grpc.StatusCode.INTERNAL

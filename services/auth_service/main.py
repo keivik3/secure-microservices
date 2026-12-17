@@ -13,7 +13,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen")))
 
 from proto.auth import auth_pb2, auth_pb2_grpc
-from services.common.grpc_metrics import MetricsInterceptor
+from services.common.grpc_metrics import GrpcInterceptor
 from services.common.grpc_tls import add_secure_port
 
 logging.basicConfig(
@@ -177,7 +177,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 def serve() -> None:
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=10),
-        interceptors=(MetricsInterceptor(REQUESTS, DURATION),),
+        interceptors=(GrpcInterceptor(REQUESTS, DURATION),),
     )
     auth_pb2_grpc.add_AuthServiceServicer_to_server(AuthService(), server)
     reflection.enable_server_reflection(
