@@ -1,6 +1,5 @@
 #!/bin/sh
 CONTAINER_ENGINE="${CONTAINER_ENGINE:-podman}"
-COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
 if [ -z "${COMPOSE_PROJECT_NAME:-}" ]; then
     COMPOSE_PROJECT_NAME="$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g; s/^[^a-z0-9]*//')"
     [ -n "$COMPOSE_PROJECT_NAME" ] || COMPOSE_PROJECT_NAME=compose
@@ -39,7 +38,13 @@ command -v "$CONTAINER_ENGINE" >/dev/null 2>&1 || {
 }
 
 compose() {
-    "$CONTAINER_ENGINE" compose -f "$COMPOSE_FILE" "$@"
+    "$CONTAINER_ENGINE" compose \
+        -f docker-compose.yml \
+        -f compose.monitoring.yml \
+        -f compose.security.yml \
+        -f compose.ha.yml \
+        -f compose.load.yml \
+        "$@"
 }
 
 container() {

@@ -1,0 +1,161 @@
+x-postgres-ha: &postgres-ha
+  image: docker.io/library/postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+  profiles: ["ha-demo"]
+  command: &postgres-tls-command
+    - postgres
+    - -c
+    - ssl=on
+    - -c
+    - ssl_cert_file=/var/lib/postgresql/tls/server.crt
+    - -c
+    - ssl_key_file=/var/lib/postgresql/tls/server.key
+    - -c
+    - ssl_ca_file=/var/lib/postgresql/tls/ca.crt
+    - -c
+    - hba_file=/etc/postgresql/pg_hba.conf
+  tmpfs:
+    - /var/lib/postgresql/data
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U app -d rail_repair"]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+  restart: "no"
+  networks:
+    - data-net
+
+x-rabbitmq-ha: &rabbitmq-ha
+  image: docker.io/library/rabbitmq:3-management-alpine@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281
+  profiles: ["ha-demo"]
+  entrypoint: ["/bin/sh", "/rabbitmq-entrypoint.sh"]
+  environment: &rabbitmq-ha-environment
+    HOME: /tmp/rabbitmq
+    RABBITMQ_DEFAULT_USER: app
+    RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}
+    RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:?Run sh scripts/init_env.sh}
+  healthcheck:
+    test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+    interval: 3s
+    timeout: 10s
+    retries: 30
+  restart: "no"
+  networks:
+    - data-net
+
+services:
+  postgres-ha-master:
+    <<: *postgres-ha
+    environment:
+      POSTGRES_DB: rail_repair
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh}
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:?Run sh scripts/init_env.sh}
+    entrypoint: ["/bin/sh", "/tls-entrypoint.sh"]
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_slot_wal_keep_size=64MB
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/var/lib/postgresql/tls/server.crt
+      - -c
+      - ssl_key_file=/var/lib/postgresql/tls/server.key
+      - -c
+      - ssl_ca_file=/var/lib/postgresql/tls/ca.crt
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+    volumes:
+      - ./infrastructure/postgres/tls-entrypoint.sh:/tls-entrypoint.sh:ro
+      - ./infrastructure/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
+      - ./infrastructure/postgres/primary-init.sh:/docker-entrypoint-initdb.d/00-replication.sh:ro
+      - ./services/repair_service/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+
+  postgres-ha-standby:
+    <<: *postgres-ha
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      PGPASSWORD: ${POSTGRES_REPLICATION_PASSWORD:?Run sh scripts/init_env.sh}
+    entrypoint: ["/bin/sh", "/standby-entrypoint.sh"]
+    command: *postgres-tls-command
+    volumes:
+      - ./infrastructure/postgres/standby-entrypoint.sh:/standby-entrypoint.sh:ro
+      - ./infrastructure/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
+    depends_on:
+      postgres-ha-master:
+        condition: service_healthy
+
+  rabbitmq-ha-master:
+    <<: *rabbitmq-ha
+    hostname: rabbitmq-ha-master
+    environment:
+      <<: *rabbitmq-ha-environment
+      RABBITMQ_NODENAME: rabbit@rabbitmq-ha-master
+    volumes:
+      - ./infrastructure/rabbitmq/rabbitmq-ha.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
+      - type: volume
+        source: rabbitmq-ha-master-data
+        target: /var/lib/rabbitmq
+        volume:
+          nocopy: true
+
+  rabbitmq-ha-standby-1:
+    <<: *rabbitmq-ha
+    hostname: rabbitmq-ha-standby-1
+    environment:
+      <<: *rabbitmq-ha-environment
+      RABBITMQ_NODENAME: rabbit@rabbitmq-ha-standby-1
+    volumes:
+      - ./infrastructure/rabbitmq/rabbitmq-ha.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
+      - type: volume
+        source: rabbitmq-ha-standby-1-data
+        target: /var/lib/rabbitmq
+        volume:
+          nocopy: true
+
+  rabbitmq-ha-standby-2:
+    <<: *rabbitmq-ha
+    hostname: rabbitmq-ha-standby-2
+    environment:
+      <<: *rabbitmq-ha-environment
+      RABBITMQ_NODENAME: rabbit@rabbitmq-ha-standby-2
+    volumes:
+      - ./infrastructure/rabbitmq/rabbitmq-ha.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
+      - ./.tls/runtime/grpc:/run/data-tls:ro
+      - type: volume
+        source: rabbitmq-ha-standby-2-data
+        target: /var/lib/rabbitmq
+        volume:
+          nocopy: true
+
+  ha-client:
+    build:
+      context: .
+      dockerfile: ./services/repair_service/Dockerfile
+    profiles: ["ha-demo"]
+    entrypoint: ["sh", "-c", "sleep infinity"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh}
+      RABBITMQ_USER: app
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}
+    restart: "no"
+    volumes:
+      - ./.tls/runtime/grpc:/run/grpc-tls:ro
+    networks:
+      - data-net
+
+volumes:
+  rabbitmq-ha-master-data:
+  rabbitmq-ha-standby-1-data:
+  rabbitmq-ha-standby-2-data:

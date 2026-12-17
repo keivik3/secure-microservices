@@ -5,10 +5,21 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+COMPOSE_FILES = (
+    "docker-compose.yml",
+    "compose.monitoring.yml",
+    "compose.security.yml",
+    "compose.ha.yml",
+    "compose.load.yml",
+)
 
 
 def read(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
+
+
+def compose_source() -> str:
+    return "\n".join(read(path) for path in COMPOSE_FILES)
 
 
 class StaticContractsTest(unittest.TestCase):
@@ -82,8 +93,22 @@ class StaticContractsTest(unittest.TestCase):
         self.assertIn("job_name: waf", prometheus)
         self.assertIn("job_name: grafana", prometheus)
         self.assertIn("job_name: security-components", prometheus)
-        compose = read("docker-compose.yml")
+        compose = compose_source()
         self.assertIn('cluster.routing.allocation.disk.threshold_enabled: "false"', compose)
+
+    def test_compose_profiles_are_split(self):
+        base = read("docker-compose.yml")
+        self.assertNotIn("  graylog:", base)
+        self.assertNotIn("  postgres-ha-master:", base)
+        self.assertNotIn("  load-test:", base)
+        self.assertNotIn("  prometheus:", base)
+        self.assertIn("  prometheus:", read("compose.monitoring.yml"))
+        self.assertIn("  graylog:", read("compose.security.yml"))
+        self.assertIn("  postgres-ha-master:", read("compose.ha.yml"))
+        self.assertIn("  load-test:", read("compose.load.yml"))
+        runtime = read("scripts/lib/runtime.sh")
+        for path in COMPOSE_FILES:
+            self.assertIn(f"-f {path}", runtime)
 
     def test_data_plane_rejects_plaintext(self):
         compose = read("docker-compose.yml")
@@ -119,7 +144,7 @@ class StaticContractsTest(unittest.TestCase):
         self.assertIn("REDIS_PASSWORD", compose)
 
     def test_env_example_covers_required_compose_secrets(self):
-        required = set(re.findall(r"\$\{([A-Z_]+):\?", read("docker-compose.yml")))
+        required = set(re.findall(r"\$\{([A-Z_]+):\?", compose_source()))
         example = {
             line.split("=", 1)[0]
             for line in read(".env.example").splitlines()

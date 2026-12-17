@@ -49,7 +49,7 @@ Browser -> TLS/WAF -> Frontend -> HAProxy -> API Gateway x2 -> mTLS gRPC
 | Этап | Реализация | Проверка |
 |---:|---|---|
 | 1 | Описание назначения проекта | интерфейс и этот README |
-| 2 | Frontend, API Gateway, gRPC-сервисы, Compose | `podman compose ps` |
+| 2 | Frontend, API Gateway, gRPC-сервисы, Compose | `sh scripts/compose.sh ps` |
 | 3 | PostgreSQL, Redis, RabbitMQ | `scripts/demo_product.sh` |
 | 4 | Сегментация сетей и запрещённые связи | `scripts/check_network.sh`, `scripts/demo_network_failure.sh` |
 | 5 | PostgreSQL/RabbitMQ failover, backup/restore, SLO | `scripts/demo_ha.sh`, `scripts/demo_backup_restore.sh` |
@@ -62,6 +62,17 @@ Browser -> TLS/WAF -> Frontend -> HAProxy -> API Gateway x2 -> mTLS gRPC
 `scripts/demo.sh` запускает эти проверки в том же порядке. Подробный порядок
 показа: [docs/DEFENSE.md](docs/DEFENSE.md). Параметры SLO, MTBF, MTTR, RPO и
 RTO: [docs/reliability.md](docs/reliability.md).
+
+Compose разделён по назначению:
+
+- `docker-compose.yml` - основной стенд;
+- `compose.monitoring.yml` - Prometheus, Grafana и exporters;
+- `compose.ha.yml` - PostgreSQL и RabbitMQ HA;
+- `compose.security.yml` - Graylog, OpenSearch, MongoDB и Vector;
+- `compose.load.yml` - k6.
+
+Для ручных команд используйте `sh scripts/compose.sh ...`, например
+`sh scripts/compose.sh ps`. Для Docker задайте `CONTAINER_ENGINE=docker`.
 
 ## Интерфейсы
 
