@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package repair;
 
-// ---------- Перечисления ----------
-
 enum DefectType {
   DEFECT_UNSPECIFIED = 0;
   RAIL = 1;        // дефект рельса
@@ -33,8 +31,6 @@ enum Status {
   CANCELLED = 6;    // отменена автором
 }
 
-// ---------- Сущность ----------
-
 message RepairTicket {
   int64 id = 1;
   string track_section = 2;    // участок пути: "Москва — Тверь, 167 км, путь 2"
@@ -50,8 +46,6 @@ message RepairTicket {
   string comment = 12;         // последний комментарий (причина отклонения и т.п.)
 }
 
-// Карточка для списка: только данные, которые реально показывает frontend.
-// Reporter, комментарии, бригада и плановая дата остаются только в PostgreSQL.
 message TicketCard {
   int64 id = 1;
   string track_section = 2;
@@ -61,8 +55,6 @@ message TicketCard {
   Status status = 6;
   int64 updated_at = 7;
 }
-
-// ---------- Запросы / ответы ----------
 
 message CreateTicketRequest {
   string track_section = 1;
@@ -117,8 +109,6 @@ message ListTicketCardsResponse {
 message DeleteTicketResponse {
   bool success = 1;
 }
-
-// ---------- Сервис ----------
 
 service RepairService {
   rpc CreateTicket(CreateTicketRequest) returns (TicketResponse);

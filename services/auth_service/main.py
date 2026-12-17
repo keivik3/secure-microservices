@@ -1,9 +1,6 @@
-"""gRPC-адаптер Keycloak: вход, регистрация, проверка токенов и управление ролями."""
-
 import logging
 import os
 import sys
-import time
 from concurrent import futures
 
 import grpc
@@ -16,6 +13,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen")))
 
 from proto.auth import auth_pb2, auth_pb2_grpc
+from services.common.grpc_metrics import MetricsInterceptor
 from services.common.grpc_tls import add_secure_port
 
 logging.basicConfig(
@@ -48,36 +46,6 @@ DURATION = Histogram(
 )
 
 
-class MetricsInterceptor(grpc.ServerInterceptor):
-    def intercept_service(self, continuation, handler_call_details):
-        handler = continuation(handler_call_details)
-        if handler is None or handler.unary_unary is None:
-            return handler
-
-        method = handler_call_details.method.rsplit("/", 1)[-1]
-
-        def unary_unary(request, context):
-            started = time.perf_counter()
-            status = grpc.StatusCode.OK
-            try:
-                return handler.unary_unary(request, context)
-            except grpc.RpcError as error:
-                status = error.code()
-                raise
-            except Exception:
-                status = grpc.StatusCode.INTERNAL
-                raise
-            finally:
-                status = context.code() or status
-                REQUESTS.labels(method, status.name).inc()
-                DURATION.labels(method).observe(time.perf_counter() - started)
-
-        return grpc.unary_unary_rpc_method_handler(
-            unary_unary,
-            request_deserializer=handler.request_deserializer,
-            response_serializer=handler.response_serializer,
-        )
-
 if not KEYCLOAK_CLIENT_SECRET:
     logger.warning("KEYCLOAK_CLIENT_SECRET не задан — RegisterUser/ValidateToken не будут работать")
 
@@ -90,11 +58,10 @@ openid = KeycloakOpenID(
 
 
 def _admin() -> KeycloakAdmin:
-    """Keycloak Admin через service account приложения."""
     return KeycloakAdmin(
         server_url=KEYCLOAK_URL,
         realm_name=KEYCLOAK_REALM,
-        user_realm_name="master",  # service account живёт в master
+        user_realm_name="master",
         client_id=KEYCLOAK_CLIENT_ID,
         client_secret_key=KEYCLOAK_CLIENT_SECRET,
     )
@@ -205,7 +172,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 def serve() -> None:
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=10),
-        interceptors=(MetricsInterceptor(),),
+        interceptors=(MetricsInterceptor(REQUESTS, DURATION),),
     )
     auth_pb2_grpc.add_AuthServiceServicer_to_server(AuthService(), server)
     reflection.enable_server_reflection(

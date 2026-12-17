@@ -1,5 +1,3 @@
-"""Издатель событий ремонта в RabbitMQ."""
-
 import json
 import logging
 import os
@@ -64,7 +62,6 @@ def init_events() -> None:
 
 
 def publish(routing_key: str, ticket: dict) -> None:
-    """Публикует событие. При недоступности брокера — только лог."""
     global _channel
     payload = {
         "event": routing_key,
@@ -76,7 +73,7 @@ def publish(routing_key: str, ticket: dict) -> None:
         "reporter": ticket["reporter"],
         "ts": int(time.time()),
     }
-    for attempt in range(2):  # вторая попытка — после переподключения
+    for attempt in range(2):
         try:
             if _channel is None or _channel.is_closed:
                 _connect()
@@ -85,7 +82,7 @@ def publish(routing_key: str, ticket: dict) -> None:
                 routing_key=routing_key,
                 body=json.dumps(payload, ensure_ascii=False),
                 properties=pika.BasicProperties(
-                    delivery_mode=2,  # persistent: переживёт рестарт брокера
+                    delivery_mode=2,
                     content_type="application/json",
                 ),
             )

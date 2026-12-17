@@ -4,18 +4,18 @@ cd "$(dirname "$0")/.."
 
 . scripts/lib/runtime.sh
 
-echo "=== 1. Plain HTTP снаружи не публикуется ==="
+echo "=== 1. Незашифрованный HTTP снаружи не публикуется ==="
 if curl -fsS --connect-timeout 2 http://127.0.0.1:8000/ >/dev/null 2>&1; then
-    fail "plain HTTP на порту 8000 неожиданно доступен"
+    fail "незашифрованный HTTP на порту 8000 неожиданно доступен"
 fi
-pass "внешний plain HTTP недоступен"
+pass "внешний незашифрованный HTTP недоступен"
 
 for port in 3000 8080 9000 9091 15672 18080; do
     if curl -fsS --connect-timeout 1 "http://127.0.0.1:$port/" >/dev/null 2>&1; then
-        fail "management plain HTTP неожиданно доступен на порту $port"
+        fail "административный HTTP неожиданно доступен на порту $port"
     fi
 done
-pass "plain HTTP management-порты наружу не опубликованы"
+pass "административные HTTP-порты наружу не опубликованы"
 
 echo "=== 2. HTTPS проверяется локальным CA ==="
 status="$(curl --cacert .tls/ca.crt -sS -o /dev/null -w '%{http_code}' https://localhost:8443/)"
@@ -26,7 +26,7 @@ pass "TLS-цепочка, hostname и срок действия корректн
 
 curl --cacert .tls/ca.crt -fsS https://127.0.0.1:9443/api/health >/dev/null
 curl --cacert .tls/ca.crt -fsS https://127.0.0.1:9444/-/ready >/dev/null
-pass "Grafana и Prometheus доступны только через management TLS gateway"
+pass "Grafana и Prometheus доступны только через административный TLS gateway"
 
 echo "=== 3. Внутренний gRPC принимает только mTLS ==="
 compose exec -T api-gateway python -c '
@@ -37,11 +37,11 @@ try:
 except grpc.FutureTimeoutError:
     pass
 else:
-    raise SystemExit("plaintext gRPC неожиданно подключился к central-server")
+    raise SystemExit("незашифрованный gRPC неожиданно подключился к central-server")
 '
-pass "plaintext gRPC отклонён; штатный mTLS уже подтверждён healthcheck приложения"
+pass "незашифрованный gRPC отклонён; mTLS подтверждён healthcheck приложения"
 
-echo "=== 4. Data-plane принимает только TLS ==="
+echo "=== 4. Хранилища принимают только TLS ==="
 compose exec -T repair-service python -c '
 import os
 import ssl
@@ -74,7 +74,7 @@ def rejected(connect):
     close = getattr(resource, "close", None)
     if close:
         close()
-    raise SystemExit("plaintext data-plane connection unexpectedly succeeded")
+    raise SystemExit("незашифрованное подключение к хранилищу неожиданно прошло")
 
 rejected(lambda: psycopg2.connect(
     host="postgres", dbname="rail_repair", user="app",
@@ -88,7 +88,7 @@ rejected(lambda: pika.BlockingConnection(pika.ConnectionParameters(
     "rabbitmq", 5671, credentials=credentials, socket_timeout=2, stack_timeout=3,
 )))
 '
-pass "PostgreSQL, Redis и RabbitMQ принимают TLS и отклоняют plaintext"
+pass "PostgreSQL, Redis и RabbitMQ принимают TLS и отклоняют незашифрованные соединения"
 
 echo
-echo "Итог: внешний, gRPC и data-plane трафик защищены TLS"
+echo "Итог: внешний трафик, gRPC и подключения к хранилищам защищены TLS"

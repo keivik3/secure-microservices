@@ -20,38 +20,6 @@ cache = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cache)
 
 
-class FakePipeline:
-    def __init__(self, client):
-        self.client = client
-        self.commands = []
-
-    def incr(self, key):
-        self.commands.append(("incr", key))
-        return self
-
-    def expire(self, key, ttl):
-        self.commands.append(("expire", key, ttl))
-        return self
-
-    def delete(self, key):
-        self.commands.append(("delete", key))
-        return self
-
-    def execute(self):
-        result = []
-        for command in self.commands:
-            if command[0] == "incr":
-                value = int(self.client.data.get(command[1], 0)) + 1
-                self.client.data[command[1]] = str(value)
-                result.append(value)
-            elif command[0] == "expire":
-                self.client.expiry[command[1]] = command[2]
-                result.append(True)
-            else:
-                result.append(self.client.delete(command[1]))
-        return result
-
-
 class FakeRedis:
     def __init__(self):
         self.data = {}
@@ -63,8 +31,10 @@ class FakeRedis:
     def delete(self, key):
         return int(self.data.pop(key, None) is not None)
 
-    def pipeline(self, transaction=True):
-        return FakePipeline(self)
+    def incr(self, key):
+        value = int(self.data.get(key, 0)) + 1
+        self.data[key] = str(value)
+        return value
 
     def setex(self, key, ttl, payload):
         self.data[key] = payload

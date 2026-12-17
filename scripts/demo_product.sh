@@ -27,7 +27,7 @@ from main import client, pb
 
 request = ParseDict(json.load(sys.stdin), getattr(pb, sys.argv[2])())
 response = getattr(client, sys.argv[1])(request, timeout=20)
-print(MessageToJson(response, preserving_proto_field_name=True))
+print(MessageToJson(response, preserving_proto_field_name=True, ensure_ascii=False))
 ' "$method" "$request_type"
 }
 
@@ -49,7 +49,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "=== 1. gRPC service discovery ==="
+echo "=== 1. Доступность Repair Service ==="
 services="$(compose exec -T api-gateway python -c '
 import grpc
 from main import channel, pbg
@@ -60,10 +60,9 @@ printf '%s\n' "$services"
 [ "$services" = RepairService ] || fail "RepairService не найден"
 pass "RepairService доступен"
 
-echo "=== 2. CreateTicket ==="
+echo "=== 2. Создание заявки ==="
 stamp="$(date +%Y%m%d_%H%M%S)"
 created="$(grpc_call CreateTicket CreateTicketRequest "{\"track_section\":\"DEMO-$stamp\",\"defect_type\":\"RAIL\",\"description\":\"Демонстрация продуктового сценария\",\"priority\":\"CRITICAL\",\"reporter\":\"defense_demo\"}")"
-printf '%s\n' "$created"
 ticket_id="$(printf '%s\n' "$created" | sed -n 's/.*"id": *"\([0-9][0-9]*\)".*/\1/p' | sed -n '1p')"
 [ -n "$ticket_id" ] || fail "не удалось получить id заявки"
 pass "создана заявка id=$ticket_id"
@@ -75,18 +74,15 @@ compose exec -T postgres psql -U app -d rail_repair -c \
     "SELECT id, track_section, priority, status FROM tickets WHERE id = $ticket_id;"
 pass "INSERT и SELECT в PostgreSQL работают"
 
-echo "=== 4. Пункт 3.2: SQL schema file and applied schema ==="
+echo "=== 4. SQL-схема ==="
 schema_file="services/repair_service/schema.sql"
 [ -f "$schema_file" ] || fail "не найден SQL-файл схемы: $schema_file"
-echo "SQL-файл, создающий таблицу и индексы: $schema_file"
-sed -n '1,120p' "$schema_file"
 column_count="$(compose exec -T postgres psql -U app -d rail_repair -Atqc \
     "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'tickets'")"
 [ "$column_count" -ge 12 ] || fail "схема из SQL-файла не применена: найдено столбцов $column_count"
-compose exec -T postgres psql -U app -d rail_repair -c '\d tickets'
-pass "SQL-файл существует, таблица tickets создана, схема применена"
+pass "$schema_file применён: таблица tickets содержит $column_count столбцов"
 
-echo "=== 5. Redis cache-aside ==="
+echo "=== 5. Redis: запись и повторное чтение кэша ==="
 generation_key="rail-repair:v2:ticket-card-page:generation"
 generation="$(redis_cli GET "$generation_key")"
 generation="${generation:-0}"
@@ -110,32 +106,25 @@ assert payload["cards"] and set(payload["cards"][0]) == allowed, payload
 grpc_call ListTicketCards ListTicketsRequest "$card_query" >/dev/null
 pass "кэш содержит только TicketCard и обслуживает повторное чтение страницы"
 
-echo "=== 6. Update and cache invalidation ==="
+echo "=== 6. Изменение заявки и сброс кэша ==="
 grpc_call AssignTicket AssignTicketRequest \
     "{\"id\":$ticket_id,\"crew\":\"Демо-бригада\",\"planned_date\":\"2026-11-15\"}" >/dev/null
 generation_after_assign="$(redis_cli GET "$generation_key")"
-[ "$generation_after_assign" -gt "$generation" ] || fail "generation не изменилась после AssignTicket"
+[ "$generation_after_assign" -gt "$generation" ] || fail "версия кэша не изменилась после AssignTicket"
 grpc_call UpdateTicketStatus UpdateTicketStatusRequest \
     "{\"id\":$ticket_id,\"status\":\"IN_PROGRESS\",\"comment\":\"Демонстрация\"}" >/dev/null
 generation_after_update="$(redis_cli GET "$generation_key")"
-[ "$generation_after_update" -gt "$generation_after_assign" ] || fail "generation не изменилась после update"
+[ "$generation_after_update" -gt "$generation_after_assign" ] || fail "версия кэша не изменилась после update"
 status="$(compose exec -T postgres psql -U app -d rail_repair -Atqc "SELECT status FROM tickets WHERE id = $ticket_id")"
 [ "$status" = "IN_PROGRESS" ] || fail "UPDATE статуса не сохранился"
 pass "UPDATE и инвалидация Redis работают"
 
-echo "=== 7. RabbitMQ consumer ==="
-event_found=0
-attempt=1
-while [ "$attempt" -le 5 ]; do
+echo "=== 7. Доставка события через RabbitMQ ==="
+event_received() {
     logs="$(compose logs notification-service 2>&1 || true)"
-    if printf '%s\n' "$logs" | grep -q "заявка №$ticket_id"; then
-        event_found=1
-        break
-    fi
-    sleep 1
-    attempt=$((attempt + 1))
-done
-[ "$event_found" = "1" ] || fail "notification-service не получил событие"
+    printf '%s\n' "$logs" | grep -q "заявка №$ticket_id"
+}
+retry 5 1 event_received || fail "notification-service не получил событие"
 printf '%s\n' "$logs" | grep "заявка №$ticket_id" | tail -n 4
 pass "RabbitMQ доставил событие consumer-сервису"
 
@@ -158,12 +147,12 @@ printf '%s\n' "$gateway_cards" | grep -q "^200|.*\"id\":\"$ticket_id\"" || \
     fail "API Gateway не получил TicketCard через gRPC"
 pass "REST -> gRPC работает для полной заявки и TicketCard"
 
-echo "=== 9. DeleteTicket ==="
+echo "=== 9. Удаление заявки ==="
 grpc_call DeleteTicket DeleteTicketRequest "{\"id\":$ticket_id}" >/dev/null
 db_count="$(compose exec -T postgres psql -U app -d rail_repair -Atqc "SELECT COUNT(*) FROM tickets WHERE id = $ticket_id")"
 [ "$db_count" = "0" ] || fail "DELETE не удалил заявку из PostgreSQL"
 generation_after_delete="$(redis_cli GET "$generation_key")"
-[ "$generation_after_delete" -gt "$generation_after_update" ] || fail "generation не изменилась после DELETE"
+[ "$generation_after_delete" -gt "$generation_after_update" ] || fail "версия кэша не изменилась после DELETE"
 ticket_id=""
 pass "DELETE удалил заявку и инвалидировал страницы TicketCard"
 

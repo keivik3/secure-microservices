@@ -1,5 +1,3 @@
-"""Консьюмер событий ремонта из RabbitMQ."""
-
 import json
 import logging
 import os
@@ -18,7 +16,7 @@ logger = logging.getLogger("notification")
 
 EXCHANGE = "repair.events"
 QUEUE = "notifications"
-BINDING_KEY = "repair.#"  # все события домена repair
+BINDING_KEY = "repair.#"
 METRICS_PORT = int(os.getenv("METRICS_PORT", "8011"))
 
 EVENTS = Counter(
@@ -36,7 +34,6 @@ BROKER_CONNECTED = Gauge(
     "Whether Notification Service is connected to RabbitMQ.",
 )
 
-# Кому адресовано уведомление по типу события
 AUDIENCE = {
     "repair.created": "диспетчеру",
     "repair.assigned": "бригаде",
@@ -46,7 +43,6 @@ AUDIENCE = {
 
 
 def format_notification(event: dict) -> str:
-    """Событие -> человекочитаемый текст уведомления."""
     kind = event.get("event", "?")
     audience = AUDIENCE.get(kind, "диспетчеру")
     text = (f"Уведомление {audience}: событие '{kind}', заявка №{event.get('ticket_id')} "
@@ -54,21 +50,19 @@ def format_notification(event: dict) -> str:
             f"статус: {event.get('status')})")
     if kind == "repair.assigned" and event.get("crew"):
         text += f", бригада: {event['crew']}"
-    # Критичный приоритет — особая пометка срочности
     if event.get("priority") == "CRITICAL":
         text = "!!! СРОЧНО !!! " + text
     return text
 
 
 def on_message(channel, method, properties, body: bytes) -> None:
-    """Callback брокера: обработать событие и подтвердить (ack)."""
     started = time.perf_counter()
     kind = "unknown"
     try:
         event = json.loads(body)
         kind = event.get("event", "unknown")
         logger.info(format_notification(event))
-        channel.basic_ack(delivery_tag=method.delivery_tag)  # подтверждаем ПОСЛЕ обработки
+        channel.basic_ack(delivery_tag=method.delivery_tag)
         EVENTS.labels(kind, "processed").inc()
     except (json.JSONDecodeError, KeyError) as e:
         logger.error("битое сообщение, отклоняем без повтора: %s", e)
@@ -95,7 +89,7 @@ def run() -> None:
         retry_delay=2,
     )
 
-    while True:  # вечное переподключение при обрывах
+    while True:
         try:
             connection = pika.BlockingConnection(params)
             channel = connection.channel()
@@ -103,7 +97,7 @@ def run() -> None:
             channel.exchange_declare(exchange=EXCHANGE, exchange_type="topic", durable=True)
             channel.queue_declare(queue=QUEUE, durable=True)
             channel.queue_bind(exchange=EXCHANGE, queue=QUEUE, routing_key=BINDING_KEY)
-            channel.basic_qos(prefetch_count=1)  # по одному сообщению за раз
+            channel.basic_qos(prefetch_count=1)
             channel.basic_consume(queue=QUEUE, on_message_callback=on_message)
             logger.info("слушаем очередь '%s' (binding '%s')", QUEUE, BINDING_KEY)
             channel.start_consuming()

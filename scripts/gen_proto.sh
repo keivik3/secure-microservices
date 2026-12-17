@@ -1,6 +1,4 @@
 #!/bin/sh
-# Генерация Python-кода из proto-контрактов.
-# Зависимости: pip install grpcio-tools
 set -e
 cd "$(dirname "$0")/.."
 

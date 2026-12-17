@@ -1,5 +1,3 @@
-"""REST API Gateway for the repair gRPC service."""
-
 import os
 import sys
 import logging

@@ -16,6 +16,18 @@ pass() {
     echo "[PASS] $1"
 }
 
+retry() {
+    attempts="$1"
+    delay="$2"
+    shift 2
+    attempt=1
+    while ! "$@"; do
+        [ "$attempt" -lt "$attempts" ] || return 1
+        sleep "$delay"
+        attempt=$((attempt + 1))
+    done
+}
+
 case "$CONTAINER_ENGINE" in
     docker|podman) ;;
     *) echo "[FAIL] движок должен быть docker или podman" >&2; exit 2 ;;

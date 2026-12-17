@@ -1,5 +1,3 @@
-"""Внутренний gRPC gateway для RepairService и UserService с rate limit и метриками."""
-
 import logging
 import os
 import sys
@@ -41,11 +39,7 @@ DURATION = Histogram(
 )
 
 
-# ---------------- Rate limiter (token bucket) ----------------
-
 class TokenBucket:
-    """Потокобезопасный token bucket: rate токенов/сек, burst — максимум."""
-
     def __init__(self, rate: float, burst: int):
         self._rate = rate
         self._capacity = burst
@@ -65,8 +59,6 @@ class TokenBucket:
 
 
 class RateLimitInterceptor(grpc.ServerInterceptor):
-    """Отклоняет запросы сверх лимита кодом RESOURCE_EXHAUSTED."""
-
     def __init__(self, bucket: TokenBucket):
         self._bucket = bucket
 
@@ -89,8 +81,6 @@ class RateLimitInterceptor(grpc.ServerInterceptor):
         )
 
 
-# ---------------- Агрегатор ----------------
-
 def _observe(service: str, method: str, started: float):
     REQUESTS.labels(service, method).inc()
     DURATION.labels(service, method).observe(time.perf_counter() - started)
@@ -98,13 +88,6 @@ def _observe(service: str, method: str, started: float):
 
 class CentralServer(repair_pb2_grpc.RepairServiceServicer,
                     user_pb2_grpc.UserServiceServicer):
-    """Проксирует вызовы в нижележащие сервисы, считая метрики.
-
-    Ошибки нижележащих сервисов передаются дальше через context.abort
-    с ИХ кодом и текстом — так коды статусов сохраняются по всей цепочке
-    (простое «raise RpcError» в grpc-python превращается в UNKNOWN).
-    """
-
     def __init__(self, repair_stub, user_stub):
         self._repair = repair_stub
         self._user = user_stub
@@ -117,8 +100,6 @@ class CentralServer(repair_pb2_grpc.RepairServiceServicer,
             context.abort(e.code(), e.details())
         finally:
             _observe(service, method, started)
-
-    # ---------- repair.RepairService -> repair-service ----------
 
     def CreateTicket(self, request, context):
         return self._proxy(self._repair.CreateTicket, request, context, "repair", "CreateTicket")
@@ -140,8 +121,6 @@ class CentralServer(repair_pb2_grpc.RepairServiceServicer,
 
     def DeleteTicket(self, request, context):
         return self._proxy(self._repair.DeleteTicket, request, context, "repair", "DeleteTicket")
-
-    # ---------- user.UserService -> user-service ----------
 
     def CreateUser(self, request, context):
         return self._proxy(self._user.CreateUser, request, context, "user", "CreateUser")
@@ -187,7 +166,7 @@ def serve() -> None:
     logger.info("central-server: gRPC на :%d (limit %s rps), repair=%s, user=%s",
                 PORT, os.getenv("RATE_LIMIT_RPS", "5"), REPAIR_SERVICE_URL, USER_SERVICE_URL)
 
-    start_http_server(METRICS_PORT)  # /metrics для Prometheus
+    start_http_server(METRICS_PORT)
     logger.info("метрики Prometheus на :%d/metrics", METRICS_PORT)
 
     server.start()

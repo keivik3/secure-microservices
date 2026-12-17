@@ -19,10 +19,9 @@ client.ListTickets(pb.ListTicketsRequest(page=1, page_size=1), timeout=10)
 ' >/dev/null
 pass "REST и gRPC запрос выполнены"
 
-echo "=== 2. Prometheus targets ==="
-attempt=1
-while [ "$attempt" -le 30 ]; do
-    if compose exec -T api-gateway python -c '
+echo "=== 2. Цели Prometheus ==="
+prometheus_ready() {
+    compose exec -T api-gateway python -c '
 import json
 import urllib.request
 
@@ -48,19 +47,14 @@ if missing or down or len(gateway_targets) != 2 or gateway_down:
         f"api_gateway_targets={len(gateway_targets)} api_gateway_down={gateway_down}"
     )
 print("UP: " + ", ".join(sorted(expected)))
-'; then
-        break
-    fi
-    [ "$attempt" -lt 30 ] || fail "не все targets Prometheus перешли в UP"
-    sleep 2
-    attempt=$((attempt + 1))
-done
-pass "17 jobs и обе реплики API Gateway доступны"
+'
+}
+retry 30 2 prometheus_ready || fail "не все цели Prometheus перешли в UP"
+pass "17 целей мониторинга и обе реплики API Gateway доступны"
 
 echo "=== 3. Собственные метрики ==="
-attempt=1
-while [ "$attempt" -le 15 ]; do
-    if compose exec -T api-gateway python -c '
+metrics_ready() {
+    compose exec -T api-gateway python -c '
 import json
 import urllib.parse
 import urllib.request
@@ -77,25 +71,16 @@ for metric in sorted(metrics):
     if not result:
         raise SystemExit(f"нет серии {metric}")
     print(metric)
-'; then
-        break
-    fi
-    [ "$attempt" -lt 15 ] || fail "собственные метрики не найдены"
-    sleep 2
-    attempt=$((attempt + 1))
-done
+'
+}
+retry 15 2 metrics_ready || fail "собственные метрики не найдены"
 pass "метрики API Gateway, Central, Repair и Notification Service собираются"
 
-echo "=== 4. Grafana provisioning ==="
-attempt=1
-while [ "$attempt" -le 30 ]; do
-    if curl --cacert .tls/ca.crt -fsS https://127.0.0.1:9443/api/health >/dev/null 2>&1; then
-        break
-    fi
-    [ "$attempt" -lt 30 ] || fail "Grafana не готова"
-    sleep 2
-    attempt=$((attempt + 1))
-done
+echo "=== 4. Дашборды Grafana ==="
+grafana_ready() {
+    curl --cacert .tls/ca.crt -fsS https://127.0.0.1:9443/api/health >/dev/null 2>&1
+}
+retry 30 2 grafana_ready || fail "Grafana не готова"
 dashboards="$(curl --cacert .tls/ca.crt -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" https://127.0.0.1:9443/api/search)"
 printf '%s' "$dashboards" | grep -q 'rail-repair-app' || fail "нет дашборда приложения"
 printf '%s' "$dashboards" | grep -q 'rail-repair-infra' || fail "нет дашборда инфраструктуры"
