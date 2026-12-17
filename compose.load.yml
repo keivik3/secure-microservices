@@ -1,0 +1,13 @@
+services:
+  load-test:
+    image: docker.io/grafana/k6:0.54.0
+    profiles: ["load-test"]
+    volumes:
+      - ./tests/load:/scripts:ro
+    command: ["run", "--quiet", "/scripts/load-test.js"]
+    depends_on:
+      haproxy:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - frontend-net

@@ -15,11 +15,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: |
           ENGINE="${{ matrix.engine }}"
+          compose() {
+            CONTAINER_ENGINE="$ENGINE" sh scripts/compose.sh "$@"
+          }
           diagnostics() {
             status=$?
             if [ "$status" -ne 0 ]; then
-              "$ENGINE" compose ps -a || true
-              "$ENGINE" compose logs --no-color rabbitmq || true
+              compose ps -a || true
+              compose logs --no-color rabbitmq || true
             fi
             exit "$status"
           }
@@ -36,7 +39,7 @@ jobs:
             podman system service --time=0 "unix://$CONTAINER_SOCKET" >/tmp/podman-service.log 2>&1 &
           fi
           sh scripts/init_env.sh
-          "$ENGINE" compose config --quiet
+          compose --profile security-monitoring --profile ha-demo --profile load-test config --quiet
           for requirements in services/*/requirements.txt; do
             pip-audit -r "$requirements"
           done
