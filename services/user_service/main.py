@@ -46,11 +46,14 @@ class UserService(user_pb2_grpc.UserServiceServicer):
     def CreateUser(self, request, context):
         if not request.password:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "password не может быть пустым")
-        resp = self._auth.RegisterUser(auth_pb.RegisterUserRequest(
-            username=request.username,
-            email=request.email,
-            password=request.password,
-        ))
+        try:
+            resp = self._auth.RegisterUser(auth_pb.RegisterUserRequest(
+                username=request.username,
+                email=request.email,
+                password=request.password,
+            ))
+        except grpc.RpcError as error:
+            context.abort(error.code(), error.details())
         logger.info("пользователь создан через auth-service: %s", request.username)
         return user_pb2.CreateUserResponse(
             id=0,

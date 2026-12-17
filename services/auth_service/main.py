@@ -102,9 +102,14 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             admin.set_user_password(user_id, request.password, temporary=False)
             admin.assign_realm_roles(user_id, [admin.get_realm_role(APP_ROLES["viewer"])])
         except KeycloakError as e:
-            if "exists" in str(e).lower() or "409" in str(e):
+            if e.response_code == 409:
                 return _abort(context, grpc.StatusCode.ALREADY_EXISTS,
                               f"пользователь '{request.username}' уже существует")
+            if e.response_code == 400:
+                message = ("логин содержит недопустимые символы"
+                           if "error-username-invalid-character" in str(e)
+                           else "некорректные данные пользователя")
+                return _abort(context, grpc.StatusCode.INVALID_ARGUMENT, message)
             return _abort(context, grpc.StatusCode.UNAVAILABLE, f"ошибка Keycloak: {e}")
         logger.info("пользователь создан: %s (%s)", request.username, user_id)
         try:
