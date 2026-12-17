@@ -38,6 +38,13 @@ DURATION = Histogram(
 )
 
 
+def auth_call(method, request, context):
+    try:
+        return method(request)
+    except grpc.RpcError as error:
+        context.abort(error.code(), error.details() or "auth-service request failed")
+
+
 class UserService(user_pb2_grpc.UserServiceServicer):
 
     def __init__(self, auth_client):
@@ -46,14 +53,11 @@ class UserService(user_pb2_grpc.UserServiceServicer):
     def CreateUser(self, request, context):
         if not request.password:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "password не может быть пустым")
-        try:
-            resp = self._auth.RegisterUser(auth_pb.RegisterUserRequest(
-                username=request.username,
-                email=request.email,
-                password=request.password,
-            ))
-        except grpc.RpcError as error:
-            context.abort(error.code(), error.details())
+        resp = auth_call(self._auth.RegisterUser, auth_pb.RegisterUserRequest(
+            username=request.username,
+            email=request.email,
+            password=request.password,
+        ), context)
         logger.info("пользователь создан через auth-service: %s", request.username)
         return user_pb2.CreateUserResponse(
             id=0,
@@ -63,11 +67,11 @@ class UserService(user_pb2_grpc.UserServiceServicer):
         )
 
     def LoginUser(self, request, context):
-        resp = self._auth.Login(auth_pb.UserAuth(
+        resp = auth_call(self._auth.Login, auth_pb.UserAuth(
             username=request.username,
             email=request.email,
             password=request.password,
-        ))
+        ), context)
         logger.info("login через auth-service: %s", request.username)
         return user_pb2.UserLoginResponse(
             accessToken=resp.accessToken,
@@ -76,15 +80,15 @@ class UserService(user_pb2_grpc.UserServiceServicer):
         )
 
     def ValidateUser(self, request, context):
-        resp = self._auth.ValidateToken(auth_pb.TokenRequest(
+        resp = auth_call(self._auth.ValidateToken, auth_pb.TokenRequest(
             accessToken=request.accessToken,
-        ))
+        ), context)
         return user_pb2.RoleResponse(role=resp.role)
 
     def RefreshUserToken(self, request, context):
-        resp = self._auth.RefreshToken(auth_pb.RefreshTokenRequest(
+        resp = auth_call(self._auth.RefreshToken, auth_pb.RefreshTokenRequest(
             refreshToken=request.refreshToken,
-        ))
+        ), context)
         return user_pb2.RefreshUserTokenResponse(
             accessToken=resp.accessToken,
             refreshToken=resp.refreshToken,
@@ -92,10 +96,10 @@ class UserService(user_pb2_grpc.UserServiceServicer):
         )
 
     def SetUserRole(self, request, context):
-        response = self._auth.SetUserRole(auth_pb.SetUserRoleRequest(
+        response = auth_call(self._auth.SetUserRole, auth_pb.SetUserRoleRequest(
             username=request.username,
             role=request.role,
-        ))
+        ), context)
         return user_pb2.SetUserRoleResponse(
             username=response.username,
             role=response.role,

@@ -69,6 +69,13 @@ class StaticContractsTest(unittest.TestCase):
             self.assertIn("from services.common.grpc_metrics import MetricsInterceptor", source)
             self.assertNotIn("class MetricsInterceptor", source)
 
+    def test_user_service_preserves_auth_error_codes(self):
+        source = read("services/user_service/main.py")
+        self.assertIn("def auth_call(method, request, context):", source)
+        self.assertIn("context.abort(error.code(),", source)
+        for method in ("RegisterUser", "Login", "ValidateToken", "RefreshToken", "SetUserRole"):
+            self.assertIn(f"auth_call(self._auth.{method}", source)
+
     def test_gateway_connects_directly_to_domain_services(self):
         gateway = read("services/api_gateway/main.py")
         self.assertIn('REPAIR_SERVICE_URL = os.getenv', gateway)
