@@ -7,7 +7,7 @@
 ```sh
 sh scripts/init_env.sh
 sh scripts/init_tls.sh
-podman compose config --quiet
+sh scripts/compose.sh config --quiet
 sh scripts/demo.sh podman
 ```
 
@@ -26,7 +26,7 @@ Prometheus и Graylog.
 Покажите запущенные контейнеры:
 
 ```sh
-podman compose ps
+sh scripts/compose.sh ps
 ```
 
 Кратко назовите путь запроса: WAF -> Frontend -> HAProxy -> API Gateway -> gRPC
