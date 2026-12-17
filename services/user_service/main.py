@@ -1,9 +1,6 @@
-"""gRPC-слой пользователей; хранение и аутентификацию делегирует Keycloak."""
-
 import logging
 import os
 import sys
-import time
 from concurrent import futures
 
 import grpc
@@ -16,6 +13,7 @@ sys.path.insert(0, os.getenv("GEN_PATH", os.path.join(BASE_DIR, "..", "..", "gen
 from proto.auth import auth_pb2 as auth_pb
 from proto.auth import auth_pb2_grpc as auth_pbg
 from proto.user import user_pb2, user_pb2_grpc
+from services.common.grpc_metrics import MetricsInterceptor
 from services.common.grpc_tls import add_secure_port, secure_channel
 
 logging.basicConfig(
@@ -40,37 +38,6 @@ DURATION = Histogram(
 )
 
 
-class MetricsInterceptor(grpc.ServerInterceptor):
-    def intercept_service(self, continuation, handler_call_details):
-        handler = continuation(handler_call_details)
-        if handler is None or handler.unary_unary is None:
-            return handler
-
-        method = handler_call_details.method.rsplit("/", 1)[-1]
-
-        def unary_unary(request, context):
-            started = time.perf_counter()
-            status = grpc.StatusCode.OK
-            try:
-                return handler.unary_unary(request, context)
-            except grpc.RpcError as error:
-                status = error.code()
-                raise
-            except Exception:
-                status = grpc.StatusCode.INTERNAL
-                raise
-            finally:
-                status = context.code() or status
-                REQUESTS.labels(method, status.name).inc()
-                DURATION.labels(method).observe(time.perf_counter() - started)
-
-        return grpc.unary_unary_rpc_method_handler(
-            unary_unary,
-            request_deserializer=handler.request_deserializer,
-            response_serializer=handler.response_serializer,
-        )
-
-
 class UserService(user_pb2_grpc.UserServiceServicer):
 
     def __init__(self, auth_client):
@@ -86,7 +53,7 @@ class UserService(user_pb2_grpc.UserServiceServicer):
         ))
         logger.info("пользователь создан через auth-service: %s", request.username)
         return user_pb2.CreateUserResponse(
-            id=0,  # id остаётся внутренним идентификатором Keycloak
+            id=0,
             accessToken=resp.accessToken,
             expiresIn=resp.expiresIn,
             refreshToken=resp.refreshToken,
@@ -138,7 +105,7 @@ def serve() -> None:
 
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=10),
-        interceptors=(MetricsInterceptor(),),
+        interceptors=(MetricsInterceptor(REQUESTS, DURATION),),
     )
     user_pb2_grpc.add_UserServiceServicer_to_server(UserService(auth_client), server)
     reflection.enable_server_reflection(

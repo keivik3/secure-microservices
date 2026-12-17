@@ -1,10 +1,3 @@
-"""gRPC-обработчики RepairService — бизнес-логика заявок на ремонт.
-
-Каждый метод: валидация -> БД -> инвалидация кэша -> событие в брокер.
-Enum-значения в БД храним строками ('RAIL', 'CRITICAL', 'NEW') — читаемо
-при ручном просмотре таблицы на защите.
-"""
-
 import logging
 import time
 from functools import wraps
@@ -19,8 +12,6 @@ from proto.repair import repair_pb2, repair_pb2_grpc
 
 logger = logging.getLogger("repair.handler")
 
-# Допустимые переходы статусов: NEW -> ASSIGNED/REJECTED/CANCELLED и т.д.
-# Терминальные статусы (DONE, REJECTED, CANCELLED) изменить нельзя.
 ALLOWED_TRANSITIONS = {
     "NEW": {"ASSIGNED", "REJECTED", "CANCELLED"},
     "ASSIGNED": {"IN_PROGRESS", "CANCELLED"},
@@ -58,7 +49,6 @@ def observe_grpc(method):
 
 
 def _ticket_to_proto(t: dict) -> repair_pb2.RepairTicket:
-    """Строка из БД -> proto-сообщение."""
     return repair_pb2.RepairTicket(
         id=t["id"],
         track_section=t["track_section"],
@@ -88,7 +78,6 @@ def _card_to_proto(card: dict) -> repair_pb2.TicketCard:
 
 
 def _enum_name(enum_type, value) -> str:
-    """Число из proto -> строка для БД; 0 (UNSPECIFIED) -> None."""
     if value == 0:
         return None
     return enum_type.Name(value)

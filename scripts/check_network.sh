@@ -1,37 +1,41 @@
 #!/bin/sh
-# Проверка сегментации сетей.
-# Явное разрешение — TCP-подключение проходит, явный запрет — не проходит.
-# Запуск из корня проекта после `sh scripts/demo.sh podman`.
-#
-# ВАЖНО: обращаемся через "compose exec" (по имени СЕРВИСА),
-# а не через имя контейнера — тогда скрипт не зависит
-# от названия папки проекта (префикса контейнеров).
-#
-# Проверка использует TCP-подключение: python в сервисах приложения или nc во frontend.
-
 set -e
 cd "$(dirname "$0")/.."
 
 . scripts/lib/runtime.sh
 
-pass=0; fail=0
+pass=0
+fail=0
 
-check() {  # $1=ожидание(ok/deny) $2=откуда(сервис) $3=куда $4=порт $5=пояснение
-    if compose exec -T "$2" sh -c '
+check() {
+    expected="$1"
+    source="$2"
+    target="$3"
+    port="$4"
+    reason="$5"
+    if compose exec -T "$source" sh -c '
         host=$1
         port=$2
         if command -v python >/dev/null 2>&1; then
             exec python -c "import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 2)" "$host" "$port"
         fi
         exec nc -z -w 2 "$host" "$port"
-    ' sh "$3" "$4" >/dev/null 2>&1
+    ' sh "$target" "$port" >/dev/null 2>&1
     then
-        result="OK (доступен)"; actual=ok
+        result="доступен"
+        actual=ok
     else
-        result="ЗАПРЕЩЁН (недоступен)"; actual=deny
+        result="недоступен"
+        actual=deny
     fi
-    if [ "$1" = "$actual" ]; then mark="PASS"; pass=$((pass+1)); else mark="FAIL"; fail=$((fail+1)); fi
-    echo "[$mark] $2 -> $3:$4 : $result  # $5"
+    if [ "$expected" = "$actual" ]; then
+        mark=PASS
+        pass=$((pass + 1))
+    else
+        mark=FAIL
+        fail=$((fail + 1))
+    fi
+    echo "[$mark] $source -> $target:$port: $result ($reason)"
 }
 
 echo "=== Явные разрешения (одна сеть) ==="
@@ -56,5 +60,5 @@ check ok   prometheus            notification-service 8011 "Prometheus заби�
 check deny postgres              keycloak   8080 "БД НЕ в app-net — Keycloak недоступен"
 
 echo
-echo "Итог: $pass passed, $fail failed"
+echo "Итог: $pass успешно, $fail ошибок"
 [ "$fail" -eq 0 ]

@@ -9,18 +9,15 @@ ca_file="${TLS_CA_FILE:-.tls/ca.crt}"
 
 command -v curl >/dev/null 2>&1 || fail "curl не найден"
 
+waf_ready() {
+    compose exec -T api-gateway python -c \
+        'import socket; s = socket.create_connection(("waf", 8080), 2); s.close()' \
+        >/dev/null 2>&1
+}
+
 restart_waf() {
     compose restart waf >/dev/null
-    attempt=1
-    while [ "$attempt" -le 30 ]; do
-        if compose exec -T api-gateway python -c \
-            'import socket; s = socket.create_connection(("waf", 8080), 2); s.close()' \
-            >/dev/null 2>&1; then
-            return 0
-        fi
-        sleep 1
-        attempt=$((attempt + 1))
-    done
+    retry 30 1 waf_ready && return
     compose logs waf >&2 || true
     fail "WAF не готов"
 }
@@ -35,10 +32,10 @@ status="$(request_status "$base_url/")"
 [ "$status" = 200 ] || fail "ожидался HTTP 200, получен $status"
 pass "безопасный запрос пропущен"
 
-echo "=== 2. SQL injection блокируется OWASP CRS ==="
+echo "=== 2. SQL-инъекция блокируется OWASP CRS ==="
 status="$(request_status --get --data-urlencode "track_section=1' OR '1'='1' --" "$base_url/api/tickets")"
 [ "$status" = 403 ] || fail "SQLi: ожидался HTTP 403, получен $status"
-pass "SQL injection заблокирована"
+pass "SQL-инъекция заблокирована"
 
 echo "=== 3. XSS блокируется OWASP CRS ==="
 status="$(request_status --get --data-urlencode 'track_section=<script>alert(document.cookie)</script>' "$base_url/api/tickets")"
@@ -72,4 +69,4 @@ status="$(request_status "$base_url/")"
 [ "$status" = 200 ] || fail "приложение недоступно после WAF-тестов: HTTP $status"
 
 echo
-echo "Итог: WAF пропускает обычный трафик и блокирует rate limit, SQLi и XSS"
+echo "Итог: WAF пропускает обычный трафик и блокирует частые запросы, SQL-инъекции и XSS"

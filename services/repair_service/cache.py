@@ -1,5 +1,3 @@
-"""Cache-aside для страниц TicketCard — безопасной проекции списка заявок."""
-
 import hashlib
 import json
 import logging
@@ -29,7 +27,7 @@ def init_cache() -> None:
         host=os.getenv("REDIS_HOST", "localhost"),
         port=int(os.getenv("REDIS_PORT", "6379")),
         password=os.environ["REDIS_PASSWORD"],
-        decode_responses=True,  # работаем со строками, а не байтами
+        decode_responses=True,
         socket_connect_timeout=2,
         socket_timeout=2,
         health_check_interval=30,
@@ -120,9 +118,7 @@ def invalidate_card_pages() -> None:
     if _client is None:
         return
     try:
-        pipeline = _client.pipeline(transaction=True)
-        pipeline.incr(GENERATION_KEY)
-        pipeline.execute()
+        _client.incr(GENERATION_KEY)
         logger.info("cache INVALIDATE: %s", KEY_PREFIX)
     except redis.RedisError as e:
         logger.warning("ошибка инвалидации кэша: %s", e)

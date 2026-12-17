@@ -1,5 +1,3 @@
-"""Единая настройка взаимного TLS для внутренних gRPC-соединений."""
-
 import os
 from pathlib import Path
 

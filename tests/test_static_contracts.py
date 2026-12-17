@@ -33,21 +33,46 @@ class StaticContractsTest(unittest.TestCase):
             source = read(path)
             self.assertNotIn("grpc.insecure_channel", source, path)
             self.assertNotIn("add_insecure_port", source, path)
+        for path in ("services/auth_service/main.py", "services/user_service/main.py"):
+            source = read(path)
+            self.assertIn("from services.common.grpc_metrics import MetricsInterceptor", source)
+            self.assertNotIn("class MetricsInterceptor", source)
 
     def test_full_demo_covers_security_monitoring(self):
         demo = read("scripts/demo.sh")
         self.assertIn("sh scripts/demo_security_monitoring.sh", demo)
         self.assertIn('CONTAINER_ENGINE:-podman', demo)
         self.assertIn("stop_security_profile", demo)
+        for stage in range(1, 11):
+            self.assertIn(f"Этап {stage}/10", demo)
+        self.assertNotRegex(demo, r"\d+/14")
         security_demo = read("scripts/demo_security_monitoring.sh")
         self.assertIn("event_processor_state", security_demo)
         self.assertIn("аутентификация готова", security_demo)
         self.assertIn("State.OOMKilled", security_demo)
 
+    def test_full_demo_follows_methodical_order(self):
+        demo = read("scripts/demo.sh")
+        steps = (
+            "sh scripts/demo_product.sh",
+            "sh scripts/check_network.sh",
+            "sh scripts/demo_backup_restore.sh",
+            "sh scripts/demo_ha.sh",
+            "sh scripts/demo_load_balancing.sh",
+            "sh scripts/demo_rbac.sh",
+            "sh scripts/demo_acl.sh",
+            "sh scripts/demo_tls.sh",
+            "sh scripts/demo_waf.sh",
+            "sh scripts/demo_monitoring.sh",
+            "sh scripts/demo_security_monitoring.sh",
+        )
+        positions = [demo.index(step) for step in steps]
+        self.assertEqual(sorted(positions), positions)
+
     def test_defense_guide_covers_every_stage(self):
         guide = read("docs/DEFENSE.md")
         for stage in range(1, 11):
-            self.assertRegex(guide, rf"(?m)^\| {stage}(?:[.-])")
+            self.assertRegex(guide, rf"(?m)^## Этап {stage}\. ")
         frontend = read("services/frontend/index.html")
         self.assertNotIn("http://127.0.0.1:9091", frontend)
         self.assertIn("https://127.0.0.1:9444/", frontend)
@@ -57,6 +82,8 @@ class StaticContractsTest(unittest.TestCase):
         self.assertIn("job_name: waf", prometheus)
         self.assertIn("job_name: grafana", prometheus)
         self.assertIn("job_name: security-components", prometheus)
+        compose = read("docker-compose.yml")
+        self.assertIn('cluster.routing.allocation.disk.threshold_enabled: "false"', compose)
 
     def test_data_plane_rejects_plaintext(self):
         compose = read("docker-compose.yml")

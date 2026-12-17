@@ -12,7 +12,7 @@ for service in api-gateway api-gateway-2 haproxy; do
 done
 pass "api-gateway, api-gateway-2 и haproxy запущены"
 
-echo "=== 2. Нагрузочный тест k6: 20 RPS, 10 секунд ==="
+echo "=== 2. Нагрузочный тест k6: 20 запросов/с, 10 секунд ==="
 compose run --rm load-test
 
 echo

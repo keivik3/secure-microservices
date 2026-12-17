@@ -22,19 +22,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 wait_postgres_value() {
-    service="$1"
-    sql="$2"
-    expected="$3"
-    attempt=1
-    while [ "$attempt" -le 30 ]; do
-        value="$(ha_compose exec -T "$service" psql -U app -d rail_repair -Atqc "$sql" 2>/dev/null || true)"
-        if [ "$value" = "$expected" ]; then
-            return 0
-        fi
-        sleep 1
-        attempt=$((attempt + 1))
-    done
-    return 1
+    postgres_service="$1"
+    postgres_sql="$2"
+    postgres_expected="$3"
+    retry 30 1 postgres_value_matches
+}
+
+postgres_value_matches() {
+    value="$(ha_compose exec -T "$postgres_service" psql -U app -d rail_repair -Atqc "$postgres_sql" 2>/dev/null || true)"
+    [ "$value" = "$postgres_expected" ]
 }
 
 wait_rabbit() {
@@ -57,24 +53,19 @@ wait_rabbit() {
 }
 
 wait_rabbit_cluster() {
-    attempt=1
-    while [ "$attempt" -le 120 ]; do
-        status="$(ha_compose exec -T rabbitmq-ha-master rabbitmqctl cluster_status 2>/dev/null || true)"
-        if printf '%s\n' "$status" | grep -q 'rabbit@rabbitmq-ha-master' && \
-            printf '%s\n' "$status" | grep -q 'rabbit@rabbitmq-ha-standby-1' && \
-            printf '%s\n' "$status" | grep -q 'rabbit@rabbitmq-ha-standby-2'; then
-            printf '%s\n' "$status"
-            return 0
-        fi
-        sleep 1
-        attempt=$((attempt + 1))
-    done
-    return 1
+    retry 120 1 rabbit_cluster_ready
+}
+
+rabbit_cluster_ready() {
+    status="$(ha_compose exec -T rabbitmq-ha-master rabbitmqctl cluster_status 2>/dev/null || true)"
+    printf '%s\n' "$status" | grep -q 'rabbit@rabbitmq-ha-master' && \
+        printf '%s\n' "$status" | grep -q 'rabbit@rabbitmq-ha-standby-1' && \
+        printf '%s\n' "$status" | grep -q 'rabbit@rabbitmq-ha-standby-2'
 }
 
 echo "=== 5.1. PostgreSQL master -> авария -> standby ==="
 cleanup
-ha_compose up -d postgres-ha-master postgres-ha-standby ha-client
+ha_compose up -d postgres-ha-master postgres-ha-standby ha-client >/dev/null
 wait_postgres_value postgres-ha-master 'SELECT pg_is_in_recovery()' f || \
     fail "PostgreSQL master не готов"
 wait_postgres_value postgres-ha-standby 'SELECT pg_is_in_recovery()' t || \
@@ -137,7 +128,7 @@ echo "[PASS] master упал, standby автоматически повышен 
 remove_services postgres-ha-standby postgres-ha-master >/dev/null 2>&1 || true
 
 echo "=== 5.2. RabbitMQ leader -> авария -> standby ==="
-ha_compose up -d rabbitmq-ha-master rabbitmq-ha-standby-1 rabbitmq-ha-standby-2 ha-client
+ha_compose up -d rabbitmq-ha-master rabbitmq-ha-standby-1 rabbitmq-ha-standby-2 ha-client >/dev/null
 wait_rabbit rabbitmq-ha-master || fail "RabbitMQ master не готов"
 wait_rabbit rabbitmq-ha-standby-1 || fail "RabbitMQ standby-1 не готов"
 wait_rabbit rabbitmq-ha-standby-2 || fail "RabbitMQ standby-2 не готов"
@@ -157,9 +148,9 @@ params = [pika.ConnectionParameters(
 ) for host in ("rabbitmq-ha-master", "rabbitmq-ha-standby-1", "rabbitmq-ha-standby-2")]
 def connect():
     error = None
-    for p in params:
+    for candidate in params:
         try:
-            return pika.BlockingConnection(p)
+            return pika.BlockingConnection(candidate)
         except (OSError, pika.exceptions.AMQPError) as exc:
             error = exc
     raise error
@@ -174,16 +165,13 @@ ch.basic_publish(exchange="", routing_key="ha.demo", body=b"before-failover", ma
 c.close()
 ' >/dev/null
 rabbit_state=""
-attempt=1
-while [ "$attempt" -le 20 ]; do
+message_ready() {
     rabbit_state="$(ha_compose exec -T rabbitmq-ha-master \
         rabbitmqctl list_queues name messages leader --no-table-headers 2>/dev/null | \
         awk '$1 == "ha.demo" {print $2 " " $3}')"
-    [ "${rabbit_state%% *}" = 1 ] && break
-    sleep 1
-    attempt=$((attempt + 1))
-done
-[ "${rabbit_state%% *}" = 1 ] || fail "persistent-сообщение не появилось в quorum queue: $rabbit_state"
+    [ "${rabbit_state%% *}" = 1 ]
+}
+retry 20 1 message_ready || fail "persistent-сообщение не появилось в quorum queue: $rabbit_state"
 rabbit_leader="${rabbit_state#* }"
 leader_service="${rabbit_leader#rabbit@}"
 rabbit_leader_id="$(service_container_id "$leader_service")"
@@ -198,10 +186,8 @@ echo "[PASS] persistent-сообщение записано в quorum queue; lea
 echo "Аварийно завершаем RabbitMQ leader: $rabbit_leader_id"
 container kill "$rabbit_leader_id" >/dev/null
 
-rabbit_ok=0
-attempt=1
-while [ "$attempt" -le 30 ]; do
-    if ha_compose exec -T ha-client python -c '
+rabbit_failover_ready() {
+    ha_compose exec -T ha-client python -c '
 import pika
 import os
 import ssl
@@ -214,9 +200,9 @@ params = [pika.ConnectionParameters(
 ) for host in ("rabbitmq-ha-master", "rabbitmq-ha-standby-1", "rabbitmq-ha-standby-2")]
 def connect():
     error = None
-    for p in params:
+    for candidate in params:
         try:
-            return pika.BlockingConnection(p)
+            return pika.BlockingConnection(candidate)
         except (OSError, pika.exceptions.AMQPError) as exc:
             error = exc
     raise error
@@ -229,15 +215,9 @@ ch.basic_publish(exchange="", routing_key="ha.demo", body=b"after-failover", man
 method, props, body = ch.basic_get("ha.demo", auto_ack=True)
 assert method is not None and body == b"after-failover"
 c.close()
-' >/dev/null 2>&1; then
-        rabbit_ok=1
-        break
-    fi
-    sleep 1
-    attempt=$((attempt + 1))
-done
-[ "$rabbit_ok" = "1" ] || fail "RabbitMQ standby не принял нагрузку после падения leader"
-ha_compose exec -T "$survivor_service" rabbitmqctl cluster_status
+' >/dev/null 2>&1
+}
+retry 30 1 rabbit_failover_ready || fail "RabbitMQ standby не принял нагрузку после падения leader"
 echo "[PASS] leader упал, quorum queue сохранила старое сообщение, standby принимает новые"
 
 cleanup

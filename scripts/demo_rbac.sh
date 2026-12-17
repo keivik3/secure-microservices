@@ -7,17 +7,12 @@ set -a
 . ./.env
 set +a
 
-attempt=1
-while [ "$attempt" -le 30 ]; do
-    if compose exec -T api-gateway python -c \
+api_ready() {
+    compose exec -T api-gateway python -c \
         'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=2)' \
-        >/dev/null 2>&1; then
-        break
-    fi
-    [ "$attempt" -lt 30 ] || fail "API Gateway не готов для RBAC-теста"
-    sleep 1
-    attempt=$((attempt + 1))
-done
+        >/dev/null 2>&1
+}
+retry 30 1 api_ready || fail "API Gateway не готов для RBAC-теста"
 
 printf '%s' "$KEYCLOAK_ADMIN_PASSWORD" | compose exec -T api-gateway python -c '
 import json

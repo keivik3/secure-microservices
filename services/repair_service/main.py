@@ -1,11 +1,3 @@
-"""Точка входа repair-service: gRPC-сервер на :50054.
-
-Переменные окружения:
-  PORT             — порт (по умолчанию 50054)
-  GEN_PATH         — путь к сгенерированному pb2-коду (по умолчанию ../../gen)
-  POSTGRES_*, REDIS_*, RABBITMQ_* — см. db.py, cache.py, events.py
-"""
-
 import logging
 import os
 import sys

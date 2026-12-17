@@ -1,8 +1,4 @@
 #!/bin/sh
-# Резервное копирование PostgreSQL.
-# Дамп пишется в ./backups/ (смонтирован в контейнер postgres как /backups).
-# Расписание — cron на хосте, например ежедневно в 03:00:
-#   0 3 * * * /path/to/rail-repair-grpc/scripts/backup.sh
 set -e
 cd "$(dirname "$0")/.."
 
@@ -35,7 +31,6 @@ rm -f -- "$tmp_sql"
 trap - EXIT INT TERM
 echo "Бэкап создан: $FILE ($(du -h "$FILE" | cut -f1))"
 
-# Ротация: храним последние 7 копий
 find "$BACKUP_DIR" -maxdepth 1 -type f -name 'rail_repair_*.sql.gz' -print | sort -r | tail -n "+$((BACKUP_RETENTION + 1))" | while IFS= read -r old_backup; do
     [ -z "$old_backup" ] || rm -- "$old_backup"
 done

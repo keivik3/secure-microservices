@@ -1,11 +1,3 @@
-"""Слой работы с PostgreSQL.
-
-Пул потокобезопасных соединений (gRPC обрабатывает запросы в пуле потоков,
-поэтому одно соединение на сервис использовать нельзя).
-Все SQL-запросы параметризованы — защита от SQL-инъекций на уровне БД
-(санитизация в api-gateway — первая линия, это — вторая).
-"""
-
 import os
 import time
 
@@ -19,11 +11,6 @@ SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
 
 
 def init_db(retries: int = 10, delay: int = 3) -> None:
-    """Создаёт пул соединений и применяет schema.sql (идемпотентно).
-
-    Retry-цикл: в docker-compose БД стартует дольше сервиса, поэтому
-    ждём её с повторными попытками, а не падаем сразу (отказоустойчивость).
-    """
     global _pool
     import logging
     log = logging.getLogger("repair.db")
@@ -60,7 +47,6 @@ def init_db(retries: int = 10, delay: int = 3) -> None:
 
 
 def _query(sql: str, params: tuple = (), fetch: str = "one"):
-    """Выполняет запрос. fetch: 'one' | 'all' | None (для INSERT/UPDATE)."""
     conn = _pool.getconn()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -81,8 +67,6 @@ def _to_dict(row) -> dict | None:
     return dict(row) if row else None
 
 
-# ---------- CRUD ----------
-
 def create_ticket(track_section: str, defect_type: str, description: str,
                   priority: str, reporter: str) -> dict:
     now = int(time.time())
@@ -94,7 +78,6 @@ def create_ticket(track_section: str, defect_type: str, description: str,
         RETURNING *
         """,
         (track_section, defect_type, description, priority, reporter, now, now),
-        fetch="one",
     )
     return dict(row)
 
@@ -113,7 +96,7 @@ def _list_filter(status: str | None, priority: str | None,
         conditions.append("priority = %s")
         params.append(priority)
     if track_section:
-        conditions.append("track_section ILIKE %s")  # подстрока, без учёта регистра
+        conditions.append("track_section ILIKE %s")
         params.append(f"%{track_section}%")
     where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
     return where, params
@@ -121,7 +104,6 @@ def _list_filter(status: str | None, priority: str | None,
 
 def list_tickets(status: str | None, priority: str | None,
                  track_section: str | None, page: int, page_size: int) -> tuple[list[dict], int]:
-    """Фильтры необязательные; возвращает (страница, всего записей по фильтру)."""
     where, params = _list_filter(status, priority, track_section)
 
     total = _query(f"SELECT COUNT(*) AS c FROM tickets {where}", tuple(params))["c"]
@@ -135,7 +117,6 @@ def list_tickets(status: str | None, priority: str | None,
 
 def list_ticket_cards(status: str | None, priority: str | None,
                       track_section: str | None, page: int, page_size: int) -> tuple[list[dict], int]:
-    """Возвращает только безопасную проекцию, необходимую списку frontend."""
     where, params = _list_filter(status, priority, track_section)
     total = _query(f"SELECT COUNT(*) AS c FROM tickets {where}", tuple(params))["c"]
     rows = _query(
@@ -176,7 +157,6 @@ def assign_ticket(ticket_id: int, crew: str, planned_date: str) -> dict | None:
 
 
 def delete_ticket(ticket_id: int) -> dict | None:
-    """Возвращает удалённую запись (для события) или None, если не найдена."""
     return _to_dict(_query(
         "DELETE FROM tickets WHERE id = %s RETURNING *", (ticket_id,)
     ))

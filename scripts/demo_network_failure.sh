@@ -63,17 +63,16 @@ probe_postgres || fail "repair-service не подключается к PostgreS
 [ "$(gateway_status)" = "200" ] || fail "API Gateway не работает до проверки"
 echo "[PASS] repair-service -> PostgreSQL: доступ разрешён"
 
-echo "=== 2. Пункт 4.5: запрет необходимой сетевой связи ==="
+echo "=== 2. Запрет необходимой сетевой связи ==="
 echo "Отключаем контейнер $repair_container от сети $data_network"
 container network disconnect "$data_network" "$repair_container"
 needs_restore=1
 
 echo "=== 3. Ожидаемая ошибка приложения ==="
-if error_output="$(probe_postgres 2>&1)"; then
+if probe_postgres >/dev/null 2>&1; then
     fail "соединение с PostgreSQL сохранилось после запрета"
 fi
-printf '%s\n' "$error_output"
-echo "[PASS] после запрета необходимой связи получена ожидаемая ошибка доступа"
+pass "после запрета необходимой связи получена ожидаемая ошибка доступа"
 status="$(gateway_status)"
 [ "$status" = "503" ] || fail "API Gateway вернул HTTP $status вместо 503"
 echo "[PASS] API Gateway вернул HTTP 503 при недоступной БД"
@@ -82,19 +81,12 @@ echo "=== 4. Восстановление штатной конфигураци�
 compose up -d --no-deps --force-recreate repair-service >/dev/null
 needs_restore=0
 
-restored=0
-attempt=1
-while [ "$attempt" -le 20 ]; do
-    if probe_postgres >/dev/null 2>&1 \
+service_restored() {
+    probe_postgres >/dev/null 2>&1 \
         && gateway_token="$(gateway_login 2>/dev/null)" \
-        && [ "$(gateway_status 5 2>/dev/null)" = "200" ]; then
-        restored=1
-        break
-    fi
-    sleep 1
-    attempt=$((attempt + 1))
-done
-[ "$restored" = "1" ] || fail "доступ к PostgreSQL не восстановился"
+        && [ "$(gateway_status 5 2>/dev/null)" = "200" ]
+}
+retry 20 1 service_restored || fail "доступ к PostgreSQL не восстановился"
 echo "[PASS] штатная сеть и доступ к PostgreSQL восстановлены"
 
 echo

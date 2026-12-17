@@ -12,7 +12,7 @@ trap cleanup EXIT INT TERM
 
 compose up -d acl-denied-client >/dev/null
 
-echo "=== 1. Запрещённый source IP ==="
+echo "=== 1. Запрещённый IP-адрес источника ==="
 compose exec -T acl-denied-client python -c '
 import urllib.error
 import urllib.request
@@ -26,7 +26,7 @@ else:
 '
 pass "IP 172.30.10.250 заблокирован с HTTP 403"
 
-echo "=== 2. Разрешённый source IP ==="
+echo "=== 2. Разрешённый IP-адрес источника ==="
 status="$(curl --cacert .tls/ca.crt -sS -o /dev/null -w '%{http_code}' https://localhost:8443/)"
 [ "$status" = 200 ] || fail "разрешённый IP: ожидался 200, получен $status"
 pass "разрешённый IP пропущен"

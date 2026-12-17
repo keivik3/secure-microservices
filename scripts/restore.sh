@@ -1,6 +1,4 @@
 #!/bin/sh
-# Восстановление PostgreSQL из бэкапа.
-# Использование: scripts/restore.sh backups/rail_repair_20261114_030000.sql.gz
 set -eu
 cd "$(dirname "$0")/.."
 

@@ -24,8 +24,8 @@ if [ "${RESTART_WAF:-1}" = 1 ]; then
     container kill --signal HUP "$waf_container" >/dev/null
     container kill --signal HUP "$management_container" >/dev/null
     expected_serial="$(openssl x509 -in "$tls_dir/server.crt" -noout -serial | cut -d= -f2)"
-    attempt=1
-    while [ "$attempt" -le 30 ]; do
+
+    certificate_ready() {
         served_serial="$(
             printf '\n' | openssl s_client -connect localhost:8443 -servername localhost 2>/dev/null | \
                 openssl x509 -noout -serial 2>/dev/null | cut -d= -f2 || true
@@ -35,16 +35,15 @@ if [ "${RESTART_WAF:-1}" = 1 ]; then
                 https://localhost:8443/healthz >/dev/null 2>&1 && \
             curl --cacert "$tls_dir/ca.crt" -fsS \
                 https://127.0.0.1:9444/-/ready >/dev/null 2>&1; then
-            break
+            return 0
         fi
-        [ "$attempt" -lt 30 ] || {
-            compose logs waf >&2 || true
-            echo "[FAIL] TLS gateways не поднялись с новым сертификатом" >&2
-            exit 1
-        }
-        sleep 1
-        attempt=$((attempt + 1))
-    done
+        return 1
+    }
+
+    if ! retry 30 1 certificate_ready; then
+        compose logs waf >&2 || true
+        fail "TLS gateways не поднялись с новым сертификатом"
+    fi
 fi
 
 echo "Старый сертификат отозван (serial $serial), новый выпущен и WAF перезагружен"
