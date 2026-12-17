@@ -36,6 +36,24 @@ class StaticContractsTest(unittest.TestCase):
         self.assertNotIn("Создать viewer", frontend)
         self.assertNotIn("ролью viewer", frontend)
 
+    def test_user_messages_hide_internal_details(self):
+        gateway = read("services/api_gateway/main.py")
+        for text in (
+            "error.details()",
+            "invalid {field}",
+            "required role",
+            "Bearer token required",
+            "upstream service unavailable",
+        ):
+            self.assertNotIn(text, gateway)
+        self.assertIn("RequestValidationError", gateway)
+        self.assertIn("GRPC_ERRORS", gateway)
+
+        frontend = read("services/frontend/index.html") + read("services/frontend/app.js")
+        for text in ("RBAC", "inspector_demo", "HTTP ${response.status}", "Роль: ${state.role}"):
+            self.assertNotIn(text, frontend)
+        self.assertIn('viewer: "Читатель"', frontend)
+
     def test_grpc_services_do_not_use_plaintext_transport(self):
         for path in (
             "services/api_gateway/main.py",

@@ -18,9 +18,9 @@
       <span id="identity" class="health" hidden></span>
       <button id="logout-button" type="button" class="secondary" hidden>Выйти</button>
       <span id="health" class="health">Проверка системы…</span>
-      <a href="/docs" target="_blank" rel="noreferrer">Swagger</a>
-      <a href="https://127.0.0.1:9443/" target="_blank" rel="noreferrer">Grafana</a>
-      <a href="https://127.0.0.1:9444/" target="_blank" rel="noreferrer">Prometheus</a>
+      <a href="/docs" target="_blank" rel="noreferrer">Документация API</a>
+      <a href="https://127.0.0.1:9443/" target="_blank" rel="noreferrer">Мониторинг</a>
+      <a href="https://127.0.0.1:9444/" target="_blank" rel="noreferrer">Метрики</a>
     </div>
   </header>
 
@@ -28,7 +28,7 @@
     <section id="auth-panel" class="panel">
       <div class="section-heading">
         <div>
-          <p class="eyebrow">RBAC</p>
+          <p class="eyebrow">Учётная запись</p>
           <h2>Вход или регистрация</h2>
         </div>
       </div>
@@ -42,7 +42,7 @@
         <form id="register-form" class="action-card">
           <h3>Регистрация</h3>
           <label>Логин<input name="username" required minlength="3" maxlength="100"></label>
-          <label>Email<input name="email" type="email" required maxlength="200"></label>
+          <label>Электронная почта<input name="email" type="email" required maxlength="200"></label>
           <label>Пароль<input name="password" type="password" required minlength="8" maxlength="200"></label>
           <button type="submit">Зарегистрироваться</button>
         </form>
@@ -84,7 +84,7 @@
           <textarea name="description" required maxlength="2000" rows="3" placeholder="Что обнаружено"></textarea>
         </label>
         <label>Автор
-          <input name="reporter" required maxlength="100" value="inspector_demo">
+          <input name="reporter" required maxlength="100" placeholder="ФИО или табельный номер">
         </label>
         <div class="form-action">
           <button type="submit">Создать заявку</button>

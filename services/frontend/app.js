@@ -8,6 +8,18 @@ const labels = {
     NEW: "Новая", ASSIGNED: "Назначена", IN_PROGRESS: "В работе",
     DONE: "Выполнена", REJECTED: "Отклонена", CANCELLED: "Отменена",
   },
+  role: { viewer: "Читатель", operator: "Оператор", admin: "Администратор" },
+};
+
+const errorMessages = {
+  400: "Проверьте заполненные поля",
+  401: "Необходимо войти",
+  403: "Недостаточно прав",
+  404: "Запрошенные данные не найдены",
+  409: "Операция недоступна",
+  422: "Проверьте заполненные поля",
+  500: "Не удалось выполнить запрос",
+  503: "Сервис временно недоступен",
 };
 
 const transitions = {
@@ -45,12 +57,20 @@ async function request(path, options = {}) {
   const headers = { ...options.headers };
   if (options.body) headers["Content-Type"] = "application/json";
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
-  const response = await fetch(path, {
-    ...options,
-    headers,
-  });
+  let response;
+  try {
+    response = await fetch(path, { ...options, headers });
+  } catch {
+    throw new Error("Не удалось связаться с сервером");
+  }
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
+  if (!response.ok) {
+    const detail = typeof body.detail === "string" ? body.detail : null;
+    const message = response.status >= 500 ? errorMessages[response.status] : detail;
+    const error = new Error(message || errorMessages[response.status] || "Не удалось выполнить запрос");
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }
 
@@ -75,7 +95,7 @@ function renderAccess() {
   elements.createPanel.hidden = !canWrite;
   elements.identity.hidden = !authenticated;
   elements.logoutButton.hidden = !authenticated;
-  elements.identity.textContent = authenticated ? `Роль: ${state.role}` : "";
+  elements.identity.textContent = authenticated ? `Роль: ${labels.role[state.role] || "Не определена"}` : "";
   elements.deleteButton.hidden = state.role !== "admin";
   if (!canWrite) elements.actions.hidden = true;
 }
@@ -177,7 +197,6 @@ document.querySelector("#create-form").addEventListener("submit", async (event) 
       body: JSON.stringify(Object.fromEntries(new FormData(form))),
     });
     form.reset();
-    form.elements.reporter.value = "inspector_demo";
     state.selectedId = Number(ticket.id);
     await loadTickets();
     showNotice(`Заявка #${ticket.id} создана`);
@@ -259,19 +278,33 @@ document.querySelector("#delete-button").addEventListener("click", async () => {
 async function start() {
   try {
     await request("/api/health");
-    elements.health.textContent = "Система доступна";
-    elements.health.classList.add("ok");
-    if (state.token) {
+  } catch {
+    setSession(null);
+    elements.health.textContent = "Система недоступна";
+    elements.health.classList.add("error");
+    return;
+  }
+
+  elements.health.textContent = "Система доступна";
+  elements.health.classList.add("ok");
+  if (state.token) {
+    try {
       const session = await request("/api/auth/me");
       state.role = session.role;
       window.sessionStorage.setItem("role", state.role);
       await loadTickets();
+    } catch (error) {
+      setSession(null);
+      if (![401, 403].includes(error.status)) {
+        elements.health.textContent = "Система временно недоступна";
+        elements.health.classList.remove("ok");
+        elements.health.classList.add("error");
+      } else {
+        elements.health.textContent = "Система доступна, требуется вход";
+      }
     }
-    renderAccess();
-  } catch (error) {
-    setSession(null);
-    elements.health.textContent = "Система доступна, требуется вход";
   }
+  renderAccess();
 }
 
 start();
