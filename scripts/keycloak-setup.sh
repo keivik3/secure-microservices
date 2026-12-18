@@ -1,81 +1,73 @@
 #!/bin/sh
 set -eu
-
 cd "$(dirname "$0")/.."
 
 . scripts/lib/runtime.sh
+set -a
+. ./.env
+set +a
 
-if [ -f .env ]; then
-  set -a
-  . ./.env
-  set +a
-fi
-
-ADMIN_USER="${KEYCLOAK_ADMIN:-admin}"
-ADMIN_PASS="${KEYCLOAK_ADMIN_PASSWORD:?Добавьте KEYCLOAK_ADMIN_PASSWORD в .env}"
-CLIENT_ID="${KEYCLOAK_CLIENT_ID:-my_app}"
-CLIENT_SECRET="${KEYCLOAK_CLIENT_SECRET:?Добавьте KEYCLOAK_CLIENT_SECRET в .env}"
-REALM="${KEYCLOAK_REALM:-master}"
-if [ "$REALM" = master ]; then
-  MANAGEMENT_CLIENT_ID=master-realm
-else
-  MANAGEMENT_CLIENT_ID=realm-management
-fi
+admin_user="${KEYCLOAK_ADMIN:-admin}"
+admin_password="${KEYCLOAK_ADMIN_PASSWORD:?Добавьте KEYCLOAK_ADMIN_PASSWORD в .env}"
+client_id="${KEYCLOAK_CLIENT_ID:-my_app}"
+client_secret="${KEYCLOAK_CLIENT_SECRET:?Добавьте KEYCLOAK_CLIENT_SECRET в .env}"
+realm="${KEYCLOAK_REALM:-master}"
 
 kc() {
-  compose exec -T -e HOME=/tmp keycloak /opt/keycloak/bin/kcadm.sh "$@"
+    compose exec -T -e HOME=/tmp keycloak /opt/keycloak/bin/kcadm.sh "$@"
 }
 
-echo "== Вход администратором =="
-kc config credentials \
-  --server http://localhost:8080 \
-  --realm master \
-  --user "$ADMIN_USER" \
-  --password "$ADMIN_PASS"
+login() {
+    kc config credentials \
+        --server http://localhost:8080 \
+        --realm master \
+        --user "$admin_user" \
+        --password "$admin_password" >/dev/null 2>&1
+}
 
-echo "== Настройка клиента $CLIENT_ID =="
-client_uuid="$(kc get clients -r master -q clientId="$CLIENT_ID" \
-  --fields id --format csv --noquotes | sed -n '1p')"
-if [ -z "$client_uuid" ]; then
-  kc create clients -r master \
-    -s clientId="$CLIENT_ID" \
-    -s enabled=true \
-    -s secret="$CLIENT_SECRET" \
-    -s publicClient=false \
-    -s serviceAccountsEnabled=true \
-    -s directAccessGrantsEnabled=true \
-    -s standardFlowEnabled=false
-  client_uuid="$(kc get clients -r master -q clientId="$CLIENT_ID" \
+ensure_role() {
+    kc get "roles/$1" -r "$realm" >/dev/null 2>&1 || \
+        kc create roles -r "$realm" -s name="$1" >/dev/null
+}
+
+retry 60 1 login || fail "Keycloak не готов"
+
+client_uuid="$(kc get clients -r "$realm" -q clientId="$client_id" \
     --fields id --format csv --noquotes | sed -n '1p')"
-fi
-kc update "clients/$client_uuid" -r master \
-  -s secret="$CLIENT_SECRET" \
-  -s serviceAccountsEnabled=true \
-  -s directAccessGrantsEnabled=true
-echo "Клиент $CLIENT_ID настроен"
 
-echo "== Создание прикладных ролей =="
+if [ -z "$client_uuid" ]; then
+    kc create clients -r "$realm" \
+        -s clientId="$client_id" \
+        -s enabled=true \
+        -s secret="$client_secret" \
+        -s publicClient=false \
+        -s serviceAccountsEnabled=true \
+        -s directAccessGrantsEnabled=true \
+        -s standardFlowEnabled=false >/dev/null
+    client_uuid="$(kc get clients -r "$realm" -q clientId="$client_id" \
+        --fields id --format csv --noquotes | sed -n '1p')"
+fi
+
+kc update "clients/$client_uuid" -r "$realm" \
+    -s secret="$client_secret" \
+    -s serviceAccountsEnabled=true \
+    -s directAccessGrantsEnabled=true >/dev/null
+
 for role in rail-viewer rail-operator rail-admin; do
-  if ! kc get "roles/$role" -r master >/dev/null 2>&1; then
-    kc create roles -r master -s name="$role" >/dev/null
-  fi
-  echo "Роль $role готова"
+    ensure_role "$role"
 done
 
-echo "== Назначение ролей service account =="
+management_client=realm-management
+[ "$realm" = master ] && management_client=master-realm
+
 for role in manage-users view-users manage-realm; do
-  kc add-roles -r master \
-    --uusername "service-account-$CLIENT_ID" \
-    --cclientid "$MANAGEMENT_CLIENT_ID" \
-    --rolename "$role"
-  echo "Роль $role назначена"
+    kc add-roles -r "$realm" \
+        --uusername "service-account-$client_id" \
+        --cclientid "$management_client" \
+        --rolename "$role" >/dev/null
 done
 
-if kc add-roles -r master --uusername "$ADMIN_USER" --rolename rail-admin 2>/dev/null; then
-  echo "Администратору назначена прикладная роль admin"
-else
-  echo "Роль admin уже назначена администратору"
-fi
+kc add-roles -r "$realm" --uusername "$admin_user" --rolename rail-admin \
+    >/dev/null 2>&1 || true
 
-echo
-echo "Настройка Keycloak завершена."
+echo "Keycloak настроен"
