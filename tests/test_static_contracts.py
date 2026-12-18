@@ -161,6 +161,8 @@ class StaticContractsTest(unittest.TestCase):
 
     def test_data_plane_rejects_plaintext(self):
         compose = read("docker-compose.yml")
+        self.assertNotIn("enabled_plugins", compose)
+        self.assertFalse((ROOT / "infrastructure/rabbitmq/enabled_plugins").exists())
         self.assertIn("hostnossl all", read("infrastructure/postgres/pg_hba.conf"))
         self.assertIn('--tls-port', compose)
         rabbitmq = read("infrastructure/rabbitmq/rabbitmq.conf")
