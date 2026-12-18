@@ -135,7 +135,6 @@ services:
       RABBITMQ_DEFAULT_USER: app
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run sh scripts/init_env.sh}
     volumes:
-      - ./infrastructure/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
       - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ./infrastructure/rabbitmq/entrypoint.sh:/rabbitmq-entrypoint.sh:ro
       - ./.tls/runtime/grpc:/run/data-tls:ro

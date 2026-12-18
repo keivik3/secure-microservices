@@ -105,6 +105,17 @@ class StaticContractsTest(unittest.TestCase):
         self.assertIn("аутентификация готова", security_demo)
         self.assertIn("State.OOMKilled", security_demo)
 
+    def test_simple_start_and_stop(self):
+        start = read("scripts/start.sh")
+        for script in ("init_env.sh", "init_tls.sh", "keycloak-setup.sh"):
+            self.assertIn(f"sh scripts/{script}", start)
+        self.assertIn("COMPOSE_PROFILES=security-monitoring", start)
+        self.assertIn("sh scripts/compose.sh up -d --build", start)
+        self.assertIn("sh scripts/compose.sh down --remove-orphans", read("scripts/stop.sh"))
+        readme = read("README.md")
+        self.assertIn("sh scripts/start.sh docker", readme)
+        self.assertIn("sh scripts/start.sh podman", readme)
+
     def test_full_demo_follows_methodical_order(self):
         demo = read("scripts/demo.sh")
         steps = (
@@ -155,6 +166,8 @@ class StaticContractsTest(unittest.TestCase):
 
     def test_data_plane_rejects_plaintext(self):
         compose = read("docker-compose.yml")
+        self.assertNotIn("enabled_plugins", compose)
+        self.assertFalse((ROOT / "infrastructure/rabbitmq/enabled_plugins").exists())
         self.assertIn("hostnossl all", read("infrastructure/postgres/pg_hba.conf"))
         self.assertIn('--tls-port', compose)
         rabbitmq = read("infrastructure/rabbitmq/rabbitmq.conf")

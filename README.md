@@ -4,29 +4,183 @@
 инфраструктуры. Проект закрывает 10 этапов итоговой защиты по безопасности
 вычислительных систем.
 
-## Запуск
+## Требования
 
-Локально используется Podman:
+- Docker с `docker compose` или Podman с `podman compose`;
+- OpenSSL;
+- не менее 6 ГБ свободной памяти;
+- свободные порты `8443` и `9443-9448`.
+
+## Обычный запуск
+
+Docker:
 
 ```sh
-sh scripts/init_env.sh
-sh scripts/init_tls.sh
-sh scripts/demo.sh podman
+git pull --ff-only origin main
+sh scripts/start.sh docker
 ```
 
-Docker также поддерживается:
+Podman:
+
+```sh
+git pull --ff-only origin main
+sh scripts/start.sh podman
+```
+
+`start.sh` выполняет пять действий:
+
+1. создаёт недостающие секреты в `.env`;
+2. создаёт локальный CA и сертификаты в `.tls`;
+3. останавливает прежние контейнеры без удаления данных;
+4. собирает и запускает приложение, мониторинг и ИБ-контур;
+5. создаёт клиент и роли в Keycloak.
+
+Повторный запуск выполняется той же командой. Существующие секреты, сертификаты
+и данные не меняются.
+
+## Проверка
+
+```sh
+curl --cacert .tls/ca.crt https://localhost:8443/api/health
+```
+
+Ожидаемый ответ:
+
+```json
+{"status":"ok"}
+```
+
+Контейнеры Docker:
+
+```sh
+docker ps
+```
+
+Контейнеры Podman:
+
+```sh
+podman ps
+```
+
+## Остановка
+
+Docker:
+
+```sh
+sh scripts/stop.sh docker
+```
+
+Podman:
+
+```sh
+sh scripts/stop.sh podman
+```
+
+Остановка не удаляет volumes, `.env` и `.tls`.
+
+## Логи
+
+Docker:
+
+```sh
+docker compose \
+  -f docker-compose.yml \
+  -f compose.monitoring.yml \
+  -f compose.security.yml \
+  --profile security-monitoring logs -f
+```
+
+Podman:
+
+```sh
+podman compose \
+  -f docker-compose.yml \
+  -f compose.monitoring.yml \
+  -f compose.security.yml \
+  --profile security-monitoring logs -f
+```
+
+## Полный сброс
+
+Удалить контейнеры и данные Docker:
+
+```sh
+CONTAINER_ENGINE=docker COMPOSE_PROFILES=security-monitoring \
+  sh scripts/compose.sh down -v --remove-orphans
+```
+
+Удалить контейнеры и данные Podman:
+
+```sh
+CONTAINER_ENGINE=podman COMPOSE_PROFILES=security-monitoring \
+  sh scripts/compose.sh down -v --remove-orphans
+```
+
+`down -v` удаляет БД, Redis, RabbitMQ, Keycloak, Grafana и Graylog. Локальные
+`.env` и `.tls` остаются. Для выпуска новых секретов и сертификатов:
+
+```sh
+rm -f .env
+rm -rf .tls
+sh scripts/start.sh docker
+```
+
+Для Podman в последней команде замените `docker` на `podman`.
+
+## Ручной запуск
+
+То же самое без `start.sh`:
+
+```sh
+export CONTAINER_ENGINE=docker
+export COMPOSE_PROFILES=security-monitoring
+
+sh scripts/init_env.sh
+sh scripts/init_tls.sh
+sh scripts/compose.sh down --remove-orphans
+sh scripts/compose.sh up -d --build
+sh scripts/keycloak-setup.sh
+sh scripts/compose.sh ps
+```
+
+Для Podman замените `CONTAINER_ENGINE=docker` на `CONTAINER_ENGINE=podman`.
+
+## Настройки и данные
+
+- `.env` создаётся один раз; существующие значения не перезаписываются.
+- `.tls` содержит локальный CA, серверные и клиентские сертификаты.
+- Keycloak настраивается при каждом запуске идемпотентно.
+- PostgreSQL, Redis, RabbitMQ, Keycloak, Grafana и Graylog используют volumes.
+- `docker system prune` и `podman system prune` для запуска не нужны.
+
+После ручного изменения паролей в `.env` выполните полный сброс volumes. Пароли
+PostgreSQL, RabbitMQ и Keycloak сохраняются внутри их данных.
+
+Локальные учётные записи:
+
+| Система | Логин | Пароль в `.env` |
+|---|---|---|
+| Приложение и Keycloak | `admin` | `KEYCLOAK_ADMIN_PASSWORD` |
+| Grafana | `admin` | `GRAFANA_ADMIN_PASSWORD` |
+| Graylog | `admin` | `GRAYLOG_PASSWORD` |
+
+`.env`, `.tls` и их содержимое нельзя добавлять в Git.
+
+## Демонстрация защиты
+
+Обычный запуск только поднимает рабочий стенд. Полная демонстрация дополнительно
+проверяет БД, кэш, брокер, firewall, backup/restore, HA, нагрузку, RBAC, TLS,
+WAF, Prometheus, Grafana и Graylog.
 
 ```sh
 sh scripts/demo.sh docker
 ```
 
-Повторный запуск без пересборки образов:
+или:
 
 ```sh
-SKIP_BUILD=1 sh scripts/demo.sh podman
+sh scripts/demo.sh podman
 ```
-
-Для полного стенда нужно не менее 6 ГБ памяти.
 
 ## Архитектура
 
@@ -70,9 +224,6 @@ Compose разделён по назначению:
 - `compose.ha.yml` - PostgreSQL и RabbitMQ HA;
 - `compose.security.yml` - Graylog, OpenSearch, MongoDB и Vector;
 - `compose.load.yml` - k6.
-
-Для ручных команд используйте `sh scripts/compose.sh ...`, например
-`sh scripts/compose.sh ps`. Для Docker задайте `CONTAINER_ENGINE=docker`.
 
 ## Интерфейсы
 
