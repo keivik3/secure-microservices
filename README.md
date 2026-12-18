@@ -62,6 +62,38 @@ docker ps
 podman ps
 ```
 
+## Вход в контейнер
+
+Сначала найдите точное имя:
+
+```sh
+docker ps --format '{{.Names}}'
+```
+
+или:
+
+```sh
+podman ps --format '{{.Names}}'
+```
+
+Docker:
+
+```sh
+docker exec -it secure-microservices-waf-1 sh
+```
+
+Podman:
+
+```sh
+podman exec -it secure-microservices_waf_1 sh
+```
+
+Для другого сервиса замените имя контейнера. Выход:
+
+```sh
+exit
+```
+
 ## Остановка
 
 Docker:
