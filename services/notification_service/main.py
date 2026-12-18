@@ -77,34 +77,41 @@ def run() -> None:
         os.getenv("RABBITMQ_USER", "app"),
         os.environ["RABBITMQ_PASS"],
     )
-    host = os.getenv("RABBITMQ_HOST", "localhost")
-    params = pika.ConnectionParameters(
-        host=host,
-        port=int(os.getenv("RABBITMQ_PORT", "5671")),
-        credentials=credentials,
-        ssl_options=pika.SSLOptions(
-            ssl.create_default_context(cafile="/run/grpc-tls/ca.crt"), host,
-        ),
-        connection_attempts=3,
-        retry_delay=2,
-    )
+    hosts = os.getenv("RABBITMQ_HOSTS", "localhost").split(",")
 
     while True:
-        try:
-            connection = pika.BlockingConnection(params)
-            channel = connection.channel()
-            BROKER_CONNECTED.set(1)
-            channel.exchange_declare(exchange=EXCHANGE, exchange_type="topic", durable=True)
-            channel.queue_declare(queue=QUEUE, durable=True)
-            channel.queue_bind(exchange=EXCHANGE, queue=QUEUE, routing_key=BINDING_KEY)
-            channel.basic_qos(prefetch_count=1)
-            channel.basic_consume(queue=QUEUE, on_message_callback=on_message)
-            logger.info("слушаем очередь '%s' (binding '%s')", QUEUE, BINDING_KEY)
-            channel.start_consuming()
-        except pika.exceptions.AMQPError as e:
-            BROKER_CONNECTED.set(0)
-            logger.warning("потеряно соединение с брокером: %s; повтор через 5 сек", e)
-            time.sleep(5)
+        for host in hosts:
+            host = host.strip()
+            if not host:
+                continue
+            try:
+                connection = pika.BlockingConnection(pika.ConnectionParameters(
+                    host=host,
+                    port=int(os.getenv("RABBITMQ_PORT", "5671")),
+                    credentials=credentials,
+                    ssl_options=pika.SSLOptions(
+                        ssl.create_default_context(cafile="/run/grpc-tls/ca.crt"), host,
+                    ),
+                    connection_attempts=3,
+                    retry_delay=2,
+                ))
+                channel = connection.channel()
+                BROKER_CONNECTED.set(1)
+                channel.exchange_declare(exchange=EXCHANGE, exchange_type="topic", durable=True)
+                channel.queue_declare(
+                    queue=QUEUE,
+                    durable=True,
+                    arguments={"x-queue-type": "quorum"},
+                )
+                channel.queue_bind(exchange=EXCHANGE, queue=QUEUE, routing_key=BINDING_KEY)
+                channel.basic_qos(prefetch_count=1)
+                channel.basic_consume(queue=QUEUE, on_message_callback=on_message)
+                logger.info("слушаем очередь '%s' через %s", QUEUE, host)
+                channel.start_consuming()
+            except (OSError, pika.exceptions.AMQPError) as e:
+                BROKER_CONNECTED.set(0)
+                logger.warning("RabbitMQ %s недоступен: %s", host, e)
+        time.sleep(2)
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ jobs:
             podman system service --time=0 "unix://$CONTAINER_SOCKET" >/tmp/podman-service.log 2>&1 &
           fi
           sh scripts/init_env.sh
-          compose --profile security-monitoring --profile ha-demo --profile load-test config --quiet
+          compose --profile security-monitoring --profile load-test config --quiet
           for requirements in services/*/requirements.txt; do
             pip-audit -r "$requirements"
           done

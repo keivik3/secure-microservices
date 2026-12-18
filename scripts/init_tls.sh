@@ -45,7 +45,7 @@ fi
 issue_certificate server /CN=localhost server_cert
 
 if [ -f "$tls_dir/internal-server.crt" ] && \
-    ! openssl x509 -in "$tls_dir/internal-server.crt" -noout -text | grep -q 'DNS:postgres'; then
+    ! openssl x509 -in "$tls_dir/internal-server.crt" -noout -text | grep -q 'DNS:rabbitmq-3'; then
     rm -f "$tls_dir/internal-server.key" "$tls_dir/internal-server.crt"
 fi
 

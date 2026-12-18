@@ -153,12 +153,14 @@ class StaticContractsTest(unittest.TestCase):
     def test_compose_profiles_are_split(self):
         base = read("docker-compose.yml")
         self.assertNotIn("  graylog:", base)
-        self.assertNotIn("  postgres-ha-master:", base)
+        self.assertNotIn("  postgres-standby:", base)
         self.assertNotIn("  load-test:", base)
         self.assertNotIn("  prometheus:", base)
         self.assertIn("  prometheus:", read("compose.monitoring.yml"))
         self.assertIn("  graylog:", read("compose.security.yml"))
-        self.assertIn("  postgres-ha-master:", read("compose.ha.yml"))
+        self.assertIn("  postgres-standby:", read("compose.ha.yml"))
+        self.assertIn("  rabbitmq-2:", read("compose.ha.yml"))
+        self.assertNotIn('profiles: ["ha-demo"]', read("compose.ha.yml"))
         self.assertIn("  load-test:", read("compose.load.yml"))
         runtime = read("scripts/lib/runtime.sh")
         for path in COMPOSE_FILES:
@@ -170,17 +172,26 @@ class StaticContractsTest(unittest.TestCase):
         self.assertFalse((ROOT / "infrastructure/rabbitmq/enabled_plugins").exists())
         self.assertIn("hostnossl all", read("infrastructure/postgres/pg_hba.conf"))
         self.assertIn('--tls-port', compose)
-        rabbitmq = read("infrastructure/rabbitmq/rabbitmq.conf")
+        rabbitmq = read("infrastructure/rabbitmq/rabbitmq-ha.conf")
         self.assertIn("listeners.tcp = none", rabbitmq)
-        self.assertIn("/var/lib/rabbitmq/tls/server.key", rabbitmq)
-        self.assertNotIn("cluster_formation", rabbitmq)
-        self.assertIn("cluster_formation", read("infrastructure/rabbitmq/rabbitmq-ha.conf"))
+        self.assertIn("cluster_formation", rabbitmq)
         self.assertIn("-m 600", read("infrastructure/rabbitmq/entrypoint.sh"))
 
     def test_postgres_failover_is_automatic(self):
         demo = read("scripts/demo_ha.sh")
         self.assertNotIn("pg_ctl -D /var/lib/postgresql/data promote", demo)
         self.assertIn("promote -w", read("infrastructure/postgres/standby-entrypoint.sh"))
+
+    def test_application_uses_ha_data_services(self):
+        compose = read("docker-compose.yml")
+        self.assertIn("POSTGRES_HOSTS: postgres,postgres-standby", compose)
+        self.assertEqual(2, compose.count("RABBITMQ_HOSTS: rabbitmq,rabbitmq-2,rabbitmq-3"))
+        events = read("services/repair_service/events.py")
+        notifications = read("services/notification_service/main.py")
+        self.assertIn('arguments={"x-queue-type": "quorum"}', events)
+        self.assertIn('arguments={"x-queue-type": "quorum"}', notifications)
+        self.assertIn("confirm_delivery()", events)
+        self.assertNotIn("ha-client", compose_source())
 
     def test_reliability_targets_are_documented(self):
         reliability = read("docs/reliability.md")

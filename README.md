@@ -118,6 +118,7 @@ Docker:
 docker compose \
   -f docker-compose.yml \
   -f compose.monitoring.yml \
+  -f compose.ha.yml \
   -f compose.security.yml \
   --profile security-monitoring logs -f
 ```
@@ -128,6 +129,7 @@ Podman:
 podman compose \
   -f docker-compose.yml \
   -f compose.monitoring.yml \
+  -f compose.ha.yml \
   -f compose.security.yml \
   --profile security-monitoring logs -f
 ```
@@ -200,9 +202,9 @@ PostgreSQL, RabbitMQ и Keycloak сохраняются внутри их дан
 
 ## Демонстрация защиты
 
-Обычный запуск только поднимает рабочий стенд. Полная демонстрация дополнительно
-проверяет БД, кэш, брокер, firewall, backup/restore, HA, нагрузку, RBAC, TLS,
-WAF, Prometheus, Grafana и Graylog.
+Обычный запуск поднимает рабочий стенд с PostgreSQL primary/standby и кластером
+RabbitMQ. Полная демонстрация проверяет их отказоустойчивость вместе с остальными
+требованиями.
 
 ```sh
 sh scripts/demo.sh docker
@@ -219,15 +221,16 @@ sh scripts/demo.sh podman
 ```text
 Browser -> TLS/WAF -> Frontend -> HAProxy -> API Gateway x2 -> mTLS gRPC
                                                         |
-                                                        +-> PostgreSQL TLS
+                                                        +-> PostgreSQL primary/standby TLS
                                                         +-> Redis TLS
-                                                        +-> RabbitMQ TLS -> Notification Service
+                                                        +-> RabbitMQ x3 TLS -> Notification Service
 ```
 
 - PostgreSQL хранит заявки и является источником истины.
 - Redis хранит страницы коротких карточек `TicketCard` с TTL около минуты.
-- RabbitMQ передаёт события `repair.created`, `repair.assigned`,
-  `repair.status_changed` и `repair.deleted`.
+- PostgreSQL синхронно копирует данные на standby. При отказе primary standby
+  повышается автоматически, а приложение выбирает доступный read-write узел.
+- RabbitMQ передаёт события через quorum queue из трёх узлов.
 - Keycloak хранит пользователей и роли `viewer`, `operator`, `admin`.
 
 ## Требования защиты
@@ -253,7 +256,7 @@ Compose разделён по назначению:
 
 - `docker-compose.yml` - основной стенд;
 - `compose.monitoring.yml` - Prometheus, Grafana и exporters;
-- `compose.ha.yml` - PostgreSQL и RabbitMQ HA;
+- `compose.ha.yml` - standby PostgreSQL и два дополнительных узла RabbitMQ;
 - `compose.security.yml` - Graylog, OpenSearch, MongoDB и Vector;
 - `compose.load.yml` - k6.
 

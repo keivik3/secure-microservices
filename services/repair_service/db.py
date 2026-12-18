@@ -48,6 +48,7 @@ def init_db(retries: int = 10, delay: int = 3) -> None:
 
 def _query(sql: str, params: tuple = (), fetch: str = "one"):
     conn = _pool.getconn()
+    broken = False
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(sql, params)
@@ -59,8 +60,11 @@ def _query(sql: str, params: tuple = (), fetch: str = "one"):
                 row = None
         conn.commit()
         return row
+    except (psycopg2.InterfaceError, psycopg2.OperationalError):
+        broken = True
+        raise
     finally:
-        _pool.putconn(conn)
+        _pool.putconn(conn, close=broken)
 
 
 def _to_dict(row) -> dict | None:
