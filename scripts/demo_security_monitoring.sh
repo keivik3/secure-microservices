@@ -220,7 +220,7 @@ gateway_stopped=0
 trap - EXIT INT TERM
 
 graylog_event_exists "$alert_id" 180 || fail "событие alert не найдено в Graylog"
-pass "Graylog создал alert с priority=5, отправил HTTP-уведомление и восстановил реплику"
+pass "Graylog создал alert с priority=4, отправил HTTP-уведомление и восстановил реплику"
 
 echo "=== 5. Стабильность стека ==="
 for service in security-opensearch graylog; do

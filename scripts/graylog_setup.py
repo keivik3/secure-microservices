@@ -168,7 +168,7 @@ notification_id = ensure_notification()
 alert_id = create_event("Component unavailable", event_payload(
     "Component unavailable",
     "A component probe reported that a service is unavailable",
-    5,
+    4,
     "security_event:component_unavailable",
     1,
     ["security", "alert", "availability"],
