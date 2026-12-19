@@ -15,7 +15,8 @@ x-rabbitmq: &rabbitmq
     test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
     interval: 3s
     timeout: 10s
-    retries: 30
+    retries: 60
+    start_period: 30s
   networks:
     - data-net
 
@@ -33,6 +34,10 @@ services:
     entrypoint: ["/bin/sh", "/standby-entrypoint.sh"]
     command:
       - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - max_connections=30
       - -c
       - ssl=on
       - -c
