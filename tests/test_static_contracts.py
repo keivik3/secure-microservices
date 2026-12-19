@@ -209,8 +209,11 @@ class StaticContractsTest(unittest.TestCase):
 
     def test_postgres_failover_is_automatic(self):
         demo = read("scripts/demo_ha.sh")
+        standby = read("infrastructure/postgres/standby-entrypoint.sh")
         self.assertNotIn("pg_ctl -D /var/lib/postgresql/data promote", demo)
-        self.assertIn("promote -w", read("infrastructure/postgres/standby-entrypoint.sh"))
+        self.assertIn("promote -w", standby)
+        self.assertIn("pg_control_system()", standby)
+        self.assertIn("pg_controldata", standby)
 
     def test_load_demo_waits_for_both_backends(self):
         demo = read("scripts/demo_load_balancing.sh")
