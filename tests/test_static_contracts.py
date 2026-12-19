@@ -131,6 +131,8 @@ class StaticContractsTest(unittest.TestCase):
         self.assertIn("compose up -d --build", start)
         self.assertIn("graylog_setup.py", start)
         self.assertIn("retry 30 2 auth_ready", start)
+        self.assertIn("/api/auth/login", start)
+        self.assertNotIn("channel_ready_future", start)
         self.assertIn("container image prune -a -f", start)
         self.assertNotIn("container system prune", start)
         self.assertNotIn("--volumes", start)
