@@ -122,10 +122,10 @@ pass "UPDATE и инвалидация Redis работают"
 echo "=== 7. Доставка события через RabbitMQ ==="
 event_received() {
     logs="$(compose logs notification-service 2>&1 || true)"
-    printf '%s\n' "$logs" | grep -q "заявка №$ticket_id"
+    printf '%s\n' "$logs" | grep -Fq "участок: DEMO-$stamp"
 }
 retry 5 1 event_received || fail "notification-service не получил событие"
-printf '%s\n' "$logs" | grep "заявка №$ticket_id" | tail -n 4
+printf '%s\n' "$logs" | grep -F "участок: DEMO-$stamp" | tail -n 4
 pass "RabbitMQ доставил событие consumer-сервису"
 
 echo "=== 8. REST API Gateway ==="

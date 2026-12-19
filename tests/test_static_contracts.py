@@ -182,6 +182,16 @@ class StaticContractsTest(unittest.TestCase):
         self.assertNotIn("pg_ctl -D /var/lib/postgresql/data promote", demo)
         self.assertIn("promote -w", read("infrastructure/postgres/standby-entrypoint.sh"))
 
+    def test_load_demo_waits_for_both_backends(self):
+        demo = read("scripts/demo_load_balancing.sh")
+        self.assertIn("balancer_ready", demo)
+        self.assertIn("--no-deps load-test", demo)
+        self.assertIn('http_reqs: ["count>=190"]', read("tests/load/load-test.js"))
+
+    def test_graylog_demo_recreates_event_definitions(self):
+        setup = read("scripts/graylog_setup.py")
+        self.assertIn('request(f"/events/definitions/{existing[\'id\']}", "DELETE")', setup)
+
     def test_application_uses_ha_data_services(self):
         compose = read("docker-compose.yml")
         self.assertIn("POSTGRES_HOSTS: postgres,postgres-standby", compose)

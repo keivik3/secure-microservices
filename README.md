@@ -11,6 +11,14 @@
 - не менее 6 ГБ свободной памяти;
 - свободные порты `8443` и `9443-9448`.
 
+Память Podman VM:
+
+```sh
+podman machine stop
+podman machine set --memory 6144
+podman machine start
+```
+
 ## Обычный запуск
 
 Docker:

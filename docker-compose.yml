@@ -42,6 +42,7 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Run sh scripts/init_env.sh}
       KC_METRICS_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
+      JAVA_OPTS_APPEND: -Xms64m -Xmx192m
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]

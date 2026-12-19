@@ -44,21 +44,6 @@ def find(items, title):
     return next((item for item in items if item.get("title") == title), None)
 
 
-def contains(actual, expected):
-    if isinstance(expected, dict):
-        return isinstance(actual, dict) and all(
-            key in actual and contains(actual[key], value)
-            for key, value in expected.items()
-        )
-    if isinstance(expected, list):
-        return (
-            isinstance(actual, list)
-            and len(actual) == len(expected)
-            and all(contains(left, right) for left, right in zip(actual, expected))
-        )
-    return actual == expected
-
-
 def ensure_input():
     title = "Container logs GELF TCP"
     existing = find(request("/system/inputs").get("inputs", []), title)
@@ -169,23 +154,18 @@ def event_payload(title, description, priority, query, threshold, tags, notifica
     }
 
 
-def ensure_event(title, payload):
+def create_event(title, payload):
     items = request("/events/definitions?page=1&per_page=100").get("event_definitions", [])
     existing = find(items, title)
     if existing:
-        entity = payload["entity"]
-        if contains(existing, entity):
-            return existing["id"]
-        entity["id"] = existing["id"]
-        request(f"/events/definitions/{existing['id']}", "PUT", entity)
-        return existing["id"]
+        request(f"/events/definitions/{existing['id']}", "DELETE")
     return request("/events/definitions", "POST", payload)["id"]
 
 
 input_id = ensure_input()
 ensure_url_allowlist()
 notification_id = ensure_notification()
-alert_id = ensure_event("Component unavailable", event_payload(
+alert_id = create_event("Component unavailable", event_payload(
     "Component unavailable",
     "A component probe reported that a service is unavailable",
     5,
@@ -194,7 +174,7 @@ alert_id = ensure_event("Component unavailable", event_payload(
     ["security", "alert", "availability"],
     notification_id,
 ))
-warning_id = ensure_event("Repeated failed logins", event_payload(
+warning_id = create_event("Repeated failed logins", event_payload(
     "Repeated failed logins",
     "At least three failed authentication requests in 30 seconds",
     3,
