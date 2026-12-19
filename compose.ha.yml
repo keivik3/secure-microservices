@@ -30,6 +30,9 @@ services:
     image: docker.io/library/postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
     environment:
       PGDATA: /var/lib/postgresql/data
+      POSTGRES_DB: rail_repair
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh}
       PGPASSWORD: ${POSTGRES_REPLICATION_PASSWORD:?Run sh scripts/init_env.sh}
     entrypoint: ["/bin/sh", "/standby-entrypoint.sh"]
     command:

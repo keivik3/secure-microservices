@@ -16,6 +16,22 @@ fi
 export PGSSLMODE=verify-full
 export PGSSLROOTCERT=/var/lib/postgresql/tls/ca.crt
 
+if [ -s "$PGDATA/PG_VERSION" ] && [ -f "$PGDATA/standby.signal" ]; then
+    primary_id=""
+    until [ -n "$primary_id" ]; do
+        primary_id="$(PGPASSWORD="$POSTGRES_PASSWORD" psql \
+            -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc \
+            'SELECT system_identifier FROM pg_control_system()' 2>/dev/null || true)"
+        [ -n "$primary_id" ] || sleep 1
+    done
+    standby_id="$(pg_controldata "$PGDATA" | awk -F': *' \
+        '/Database system identifier/ {print $2}')"
+    if [ "$standby_id" != "$primary_id" ]; then
+        echo "Standby: идентификатор primary изменился, создаём новую копию"
+        find "$PGDATA" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+    fi
+fi
+
 if [ -s "$PGDATA/PG_VERSION" ] && [ ! -f "$PGDATA/standby.signal" ]; then
     echo "Standby: создаём новую копию после failover"
     find "$PGDATA" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
