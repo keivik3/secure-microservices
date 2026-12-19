@@ -36,6 +36,12 @@ graylog_ready() {
 
 retry 30 2 auth_ready || fail "Auth Service не готов"
 retry 10 3 graylog_ready || {
+    container image prune -a -f >/dev/null
+    if [ "$CONTAINER_ENGINE" = podman ]; then
+        container image prune -a -f --build-cache >/dev/null
+    else
+        container builder prune -a -f >/dev/null
+    fi
     compose restart graylog >/dev/null
     retry 60 3 graylog_ready || {
         compose logs graylog >&2 || true
