@@ -14,6 +14,7 @@ set -a
 . ./.env
 set +a
 
+compose down --remove-orphans >/dev/null 2>&1 || true
 compose up -d --build >/tmp/rail-repair-start.log 2>&1 || {
     cat /tmp/rail-repair-start.log >&2
     fail "не удалось собрать и запустить стенд"
@@ -35,6 +36,8 @@ graylog_ready() {
 }
 
 retry 30 2 auth_ready || fail "Auth Service не готов"
+container image prune -a -f >/dev/null
+compose restart graylog >/dev/null
 retry 60 3 graylog_ready || fail "Graylog не готов"
 GRAYLOG_PASSWORD="$GRAYLOG_PASSWORD" python3 scripts/graylog_setup.py >/dev/null
 
