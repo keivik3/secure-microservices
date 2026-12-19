@@ -105,6 +105,9 @@ class StaticContractsTest(unittest.TestCase):
         self.assertIn("аутентификация готова", security_demo)
         self.assertIn("State.OOMKilled", security_demo)
 
+    def test_graylog_has_enough_heap_for_web_ui(self):
+        self.assertIn("GRAYLOG_SERVER_JAVA_OPTS: -Xms256m -Xmx256m", read("compose.security.yml"))
+
     def test_simple_start_and_stop(self):
         start = read("scripts/start.sh")
         for script in ("init_env.sh", "init_tls.sh", "keycloak-setup.sh"):
