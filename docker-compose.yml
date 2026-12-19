@@ -155,9 +155,10 @@ services:
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmqctl cluster_status | grep -q 'rabbit@rabbitmq-2' && rabbitmqctl cluster_status | grep -q 'rabbit@rabbitmq-3'"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 30s
     networks:
       - data-net
       - monitoring-net

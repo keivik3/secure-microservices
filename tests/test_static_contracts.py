@@ -116,6 +116,8 @@ class StaticContractsTest(unittest.TestCase):
             "vm_memory_high_watermark.absolute = 256MiB",
             read("infrastructure/rabbitmq/rabbitmq-ha.conf"),
         )
+        self.assertIn("retries: 60", read("compose.ha.yml"))
+        self.assertIn("start_period: 30s", read("compose.ha.yml"))
 
     def test_simple_start_and_stop(self):
         start = read("scripts/start.sh")

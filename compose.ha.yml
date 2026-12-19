@@ -15,7 +15,8 @@ x-rabbitmq: &rabbitmq
     test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
     interval: 3s
     timeout: 10s
-    retries: 30
+    retries: 60
+    start_period: 30s
   networks:
     - data-net
 
