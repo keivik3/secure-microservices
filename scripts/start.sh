@@ -35,7 +35,13 @@ graylog_ready() {
 }
 
 retry 30 2 auth_ready || fail "Auth Service не готов"
-retry 60 3 graylog_ready || fail "Graylog не готов"
+retry 10 3 graylog_ready || {
+    compose restart graylog >/dev/null
+    retry 60 3 graylog_ready || {
+        compose logs graylog >&2 || true
+        fail "Graylog не готов"
+    }
+}
 GRAYLOG_PASSWORD="$GRAYLOG_PASSWORD" python3 scripts/graylog_setup.py >/dev/null
 
 curl --cacert .tls/ca.crt -fsS https://localhost:8443/api/health >/dev/null || \
