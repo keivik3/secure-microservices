@@ -110,8 +110,16 @@ class StaticContractsTest(unittest.TestCase):
         for script in ("init_env.sh", "init_tls.sh", "keycloak-setup.sh"):
             self.assertIn(f"sh scripts/{script}", start)
         self.assertIn("COMPOSE_PROFILES=security-monitoring", start)
-        self.assertIn("sh scripts/compose.sh up -d --build", start)
-        self.assertIn("sh scripts/compose.sh down --remove-orphans", read("scripts/stop.sh"))
+        self.assertIn("podman machine start", start)
+        self.assertIn("retry 30 2 podman_ready", start)
+        self.assertIn('podman machine ssh -- test -r "$PWD"', start)
+        self.assertIn("compose up -d --build", start)
+        self.assertIn("WAF/API не готовы", start)
+        self.assertNotIn("down --remove-orphans", start)
+        stop = read("scripts/stop.sh")
+        self.assertIn('container ps -q --filter', stop)
+        self.assertIn("container stop $ids", stop)
+        self.assertNotIn("compose.sh down", stop)
         readme = read("README.md")
         self.assertIn("sh scripts/start.sh docker", readme)
         self.assertIn("sh scripts/start.sh podman", readme)
@@ -149,6 +157,7 @@ class StaticContractsTest(unittest.TestCase):
         self.assertIn("job_name: security-components", prometheus)
         compose = compose_source()
         self.assertIn('cluster.routing.allocation.disk.threshold_enabled: "false"', compose)
+        self.assertNotIn("rslave", compose)
 
     def test_compose_profiles_are_split(self):
         base = read("docker-compose.yml")

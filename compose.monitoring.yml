@@ -63,7 +63,7 @@ services:
       - '--collector.filesystem.mount-points-exclude=^/(dev|proc|sys|host/var/lib/containers/.+)($$|/)'
     pid: host
     volumes:
-      - /:/host:ro,rslave
+      - /:/host:ro
     restart: unless-stopped
     networks:
       - monitoring-net

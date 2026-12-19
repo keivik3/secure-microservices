@@ -35,13 +35,14 @@ git pull --ff-only origin main
 sh scripts/start.sh podman
 ```
 
-`start.sh` выполняет пять действий:
+Если Podman VM остановлена, `start.sh` запустит её сам и дождётся готовности.
+
+`start.sh` выполняет четыре действия:
 
 1. создаёт недостающие секреты в `.env`;
 2. создаёт локальный CA и сертификаты в `.tls`;
-3. останавливает прежние контейнеры без удаления данных;
-4. собирает и запускает приложение, мониторинг и ИБ-контур;
-5. создаёт клиент и роли в Keycloak.
+3. собирает и запускает приложение, мониторинг и ИБ-контур;
+4. создаёт клиент и роли в Keycloak.
 
 Повторный запуск выполняется той же командой. Существующие секреты, сертификаты
 и данные не меняются.
@@ -117,6 +118,7 @@ sh scripts/stop.sh podman
 ```
 
 Остановка не удаляет volumes, `.env` и `.tls`.
+Если Podman VM уже остановлена, команда завершается успешно без лишних ошибок.
 
 ## Логи
 
@@ -179,7 +181,6 @@ export COMPOSE_PROFILES=security-monitoring
 
 sh scripts/init_env.sh
 sh scripts/init_tls.sh
-sh scripts/compose.sh down --remove-orphans
 sh scripts/compose.sh up -d --build
 sh scripts/keycloak-setup.sh
 sh scripts/compose.sh ps
