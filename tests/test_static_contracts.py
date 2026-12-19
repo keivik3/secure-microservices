@@ -111,7 +111,8 @@ class StaticContractsTest(unittest.TestCase):
     def test_data_services_have_memory_bounds(self):
         compose = compose_source()
         self.assertGreaterEqual(compose.count("shared_buffers=64MB"), 2)
-        self.assertGreaterEqual(compose.count("max_connections=30"), 2)
+        self.assertEqual(compose.count("max_connections=30"), 1)
+        self.assertNotIn("max_connections=30", read("compose.ha.yml"))
         self.assertIn(
             "vm_memory_high_watermark.absolute = 256MiB",
             read("infrastructure/rabbitmq/rabbitmq-ha.conf"),
