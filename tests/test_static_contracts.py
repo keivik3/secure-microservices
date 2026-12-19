@@ -104,6 +104,8 @@ class StaticContractsTest(unittest.TestCase):
         self.assertIn("event_processor_state", security_demo)
         self.assertIn("аутентификация готова", security_demo)
         self.assertIn("State.OOMKilled", security_demo)
+        self.assertIn("alert с priority=4", security_demo)
+        self.assertNotIn("alert с priority=5", security_demo)
 
     def test_graylog_has_enough_heap_for_web_ui(self):
         self.assertIn("GRAYLOG_SERVER_JAVA_OPTS: -Xms256m -Xmx256m", read("compose.security.yml"))
