@@ -33,7 +33,10 @@ transforms:
       }
       .message = to_string(.message) ?? ""
       if is_empty(.message) {
-        .message = to_string(.msg) ?? "(empty container log)"
+        .message = to_string(.msg) ?? ""
+      }
+      if is_empty(.message) {
+        .message = "(empty container log)"
       }
       if exists(.level) {
         .severity = to_string(.level) ?? "unknown"

@@ -66,9 +66,10 @@ CONTAINER_ENGINE=podman sh scripts/demo_ha.sh
 Покажите три результата:
 
 1. Дамп PostgreSQL восстановлен в отдельную базу.
-2. После аварийной остановки primary PostgreSQL standby сам принимает запись.
-3. После остановки leader RabbitMQ сообщение читается, а новая публикация
-   проходит через оставшиеся узлы.
+2. После аварийной остановки primary PostgreSQL приложение записывает заявку в
+   автоматически повышенный standby.
+3. После остановки leader RabbitMQ приложение создаёт заявку, а уведомление
+   проходит через оставшиеся узлы quorum queue.
 
 Цели SLO, MTBF, MTTR, RPO и RTO находятся в `docs/reliability.md`.
 

@@ -32,6 +32,11 @@ case "$CONTAINER_ENGINE" in
     *) echo "[FAIL] движок должен быть docker или podman" >&2; exit 2 ;;
 esac
 
+if [ "$CONTAINER_ENGINE" = podman ]; then
+    PODMAN_COMPOSE_WARNING_LOGS=false
+    export PODMAN_COMPOSE_WARNING_LOGS
+fi
+
 command -v "$CONTAINER_ENGINE" >/dev/null 2>&1 || {
     echo "[FAIL] $CONTAINER_ENGINE не установлен или отсутствует в PATH" >&2
     exit 127

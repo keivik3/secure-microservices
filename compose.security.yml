@@ -2,6 +2,7 @@ services:
   security-mongodb:
     image: docker.io/library/mongo:7.0
     profiles: ["security-monitoring"]
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
     volumes:
       - graylog-mongodb-data:/data/db
       - graylog-mongodb-config:/data/configdb
@@ -18,7 +19,7 @@ services:
     image: docker.io/opensearchproject/opensearch:2.15.0
     profiles: ["security-monitoring"]
     environment:
-      OPENSEARCH_JAVA_OPTS: -Xms192m -Xmx192m
+      OPENSEARCH_JAVA_OPTS: -Xms128m -Xmx128m
       OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${OPENSEARCH_INITIAL_ADMIN_PASSWORD:?Run sh scripts/init_env.sh}
       discovery.type: single-node
       action.auto_create_index: "false"
@@ -50,7 +51,7 @@ services:
       GRAYLOG_MONGODB_URI: mongodb://security-mongodb:27017/graylog
       GRAYLOG_PASSWORD_SECRET: ${GRAYLOG_PASSWORD_SECRET:?Run sh scripts/init_env.sh}
       GRAYLOG_ROOT_PASSWORD_SHA2: ${GRAYLOG_ROOT_PASSWORD_SHA2:?Run sh scripts/init_env.sh}
-      GRAYLOG_SERVER_JAVA_OPTS: -Xms192m -Xmx192m
+      GRAYLOG_SERVER_JAVA_OPTS: -Xms128m -Xmx128m
       GRAYLOG_INPUTBUFFER_PROCESSORS: "1"
       GRAYLOG_PROCESSBUFFER_PROCESSORS: "1"
       GRAYLOG_OUTPUTBUFFER_PROCESSORS: "1"

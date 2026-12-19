@@ -20,6 +20,7 @@ export const options = {
   thresholds: {
     http_req_failed: ["rate<0.01"],
     http_req_duration: ["p(95)<1000"],
+    http_reqs: ["count>=190"],
     backend_api_gateway_1: ["count>0"],
     backend_api_gateway_2: ["count>0"],
     unexpected_backend: ["count==0"],

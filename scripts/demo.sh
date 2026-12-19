@@ -10,18 +10,10 @@ set -a
 . ./.env
 set +a
 
-update_postgres_password() {
-    printf '%s\n' "ALTER ROLE app WITH PASSWORD :'db_password';" | \
-        compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app -d rail_repair \
-            --set=db_password="$POSTGRES_PASSWORD" >/dev/null 2>&1
-}
-
-sync_existing_postgres_password() {
-    postgres_id="$(service_container_id postgres)"
-    [ -n "$postgres_id" ] || return 0
-    container start "$postgres_id" >/dev/null
-    retry 30 1 update_postgres_password || fail "не удалось обновить локальный пароль PostgreSQL"
-}
+if [ "$CONTAINER_ENGINE" = podman ]; then
+    memory="$(container info --format '{{.Host.MemTotal}}')"
+    [ "$memory" -ge 6000000000 ] || fail "для полного демо Podman VM нужно не менее 6 ГБ памяти"
+fi
 
 repair_ready() {
     compose exec -T repair-service python -c \
@@ -73,11 +65,18 @@ echo "Rail Repair: регистрация и обработка заявок н�
 pass "назначение проекта описано"
 
 echo "=== Этап 2/10. Микросервисы и развёртывание ==="
-sync_existing_postgres_password
 if [ "${SKIP_BUILD:-0}" = "1" ]; then
-    compose up -d
+    compose up -d >/tmp/rail-repair-compose.log 2>&1 || {
+        cat /tmp/rail-repair-compose.log >&2
+        fail "не удалось запустить микросервисы"
+    }
+    deploy_result="запустил"
 else
-    compose up --build -d
+    compose up --build -d >/tmp/rail-repair-compose.log 2>&1 || {
+        cat /tmp/rail-repair-compose.log >&2
+        fail "не удалось собрать и запустить микросервисы"
+    }
+    deploy_result="собрал и запустил"
 fi
 wait_service repair-service "repair-service не готов принимать gRPC-запросы" repair_ready
 wait_service api-gateway "API Gateway не готов" api_ready
@@ -85,8 +84,10 @@ wait_service frontend "frontend не готов" frontend_ready
 wait_service waf "WAF не готов" waf_ready
 sync_grafana_password
 sh scripts/keycloak-setup.sh
-compose ps
-pass "микросервисы собраны и запущены"
+container ps \
+    --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+    --format '{{.Label "com.docker.compose.service"}}: {{.Status}}' | sort
+pass "Compose $deploy_result микросервисы"
 
 echo "=== Этап 3/10. PostgreSQL, Redis и RabbitMQ ==="
 sh scripts/demo_product.sh

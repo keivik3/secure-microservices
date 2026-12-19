@@ -10,6 +10,8 @@ import pika.exceptions
 logger = logging.getLogger("repair.events")
 
 EXCHANGE = "repair.events"
+QUEUE = "notifications"
+BINDING_KEY = "repair.#"
 
 _connection: pika.BlockingConnection | None = None
 _channel = None
@@ -50,7 +52,14 @@ def _connect() -> None:
     if _connection is None:
         raise pika.exceptions.AMQPConnectionError(last_error)
     _channel = _connection.channel()
+    _channel.confirm_delivery()
     _channel.exchange_declare(exchange=EXCHANGE, exchange_type="topic", durable=True)
+    _channel.queue_declare(
+        queue=QUEUE,
+        durable=True,
+        arguments={"x-queue-type": "quorum"},
+    )
+    _channel.queue_bind(exchange=EXCHANGE, queue=QUEUE, routing_key=BINDING_KEY)
     logger.info("RabbitMQ подключён, exchange '%s' объявлен", EXCHANGE)
 
 
@@ -81,6 +90,7 @@ def publish(routing_key: str, ticket: dict) -> None:
                 exchange=EXCHANGE,
                 routing_key=routing_key,
                 body=json.dumps(payload, ensure_ascii=False),
+                mandatory=True,
                 properties=pika.BasicProperties(
                     delivery_mode=2,
                     content_type="application/json",

@@ -16,17 +16,22 @@ fi
 export PGSSLMODE=verify-full
 export PGSSLROOTCERT=/var/lib/postgresql/tls/ca.crt
 
+if [ -s "$PGDATA/PG_VERSION" ] && [ ! -f "$PGDATA/standby.signal" ]; then
+    echo "Standby: создаём новую копию после failover"
+    find "$PGDATA" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+fi
+
 if [ ! -s "$PGDATA/PG_VERSION" ]; then
-    echo "Standby: ожидаем PostgreSQL master..."
-    until pg_isready -h postgres-ha-master -U replicator -d rail_repair >/dev/null 2>&1; do
+    echo "Standby: ожидаем PostgreSQL primary..."
+    until pg_isready -h postgres -U replicator -d rail_repair >/dev/null 2>&1; do
         sleep 1
     done
 
     find "$PGDATA" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
     until pg_basebackup \
-        -d "host=postgres-ha-master user=replicator application_name=ha_standby sslmode=verify-full sslrootcert=/var/lib/postgresql/tls/ca.crt" \
+        -d "host=postgres user=replicator application_name=standby sslmode=verify-full sslrootcert=/var/lib/postgresql/tls/ca.crt" \
         -D "$PGDATA" \
-        -Fp -Xs -P -R -S ha_standby
+        -Fp -Xs -P -R -S standby
     do
         echo "Standby: повторяем pg_basebackup..."
         sleep 2
@@ -42,13 +47,16 @@ until pg_isready -q; do sleep 1; done
 failures=0
 while kill -0 "$postgres_pid" 2>/dev/null; do
     if [ "$(psql -U app -d rail_repair -Atqc 'SELECT pg_is_in_recovery()')" = t ]; then
-        if pg_isready -q -h postgres-ha-master -U app -d rail_repair; then
+        if pg_isready -q -t 1 -h postgres -U app -d rail_repair; then
             failures=0
         else
             failures=$((failures + 1))
             if [ "$failures" -ge 3 ]; then
                 echo "Standby: master недоступен, выполняю автоматическое повышение"
                 pg_ctl -D "$PGDATA" promote -w
+                psql -U app -d rail_repair -c \
+                    "ALTER SYSTEM SET synchronous_standby_names = ''" >/dev/null
+                psql -U app -d rail_repair -c "SELECT pg_reload_conf()" >/dev/null
                 failures=0
             fi
         fi
