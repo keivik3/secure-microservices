@@ -108,6 +108,15 @@ class StaticContractsTest(unittest.TestCase):
     def test_graylog_has_enough_heap_for_web_ui(self):
         self.assertIn("GRAYLOG_SERVER_JAVA_OPTS: -Xms256m -Xmx256m", read("compose.security.yml"))
 
+    def test_data_services_have_memory_bounds(self):
+        compose = compose_source()
+        self.assertGreaterEqual(compose.count("shared_buffers=64MB"), 2)
+        self.assertGreaterEqual(compose.count("max_connections=30"), 2)
+        self.assertIn(
+            "vm_memory_high_watermark.absolute = 256MiB",
+            read("infrastructure/rabbitmq/rabbitmq-ha.conf"),
+        )
+
     def test_simple_start_and_stop(self):
         start = read("scripts/start.sh")
         for script in ("init_env.sh", "init_tls.sh", "keycloak-setup.sh"):
