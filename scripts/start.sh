@@ -22,10 +22,18 @@ compose up -d --build >/tmp/rail-repair-start.log 2>&1 || {
 sh scripts/keycloak-setup.sh
 
 auth_ready() {
-    compose exec -T user-service python -c '
-import grpc
-from services.common.grpc_tls import secure_channel
-grpc.channel_ready_future(secure_channel("auth-service:8081")).result(timeout=3)
+    printf '%s' "$KEYCLOAK_ADMIN_PASSWORD" | compose exec -T api-gateway python -c '
+import json
+import sys
+import urllib.request
+
+request = urllib.request.Request(
+    "http://127.0.0.1:8000/api/auth/login",
+    data=json.dumps({"username": "admin", "password": sys.stdin.read()}).encode(),
+    headers={"Content-Type": "application/json"},
+)
+response = json.load(urllib.request.urlopen(request, timeout=10))
+raise SystemExit("access_token" not in response)
 ' >/dev/null 2>&1
 }
 
