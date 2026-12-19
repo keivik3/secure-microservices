@@ -32,10 +32,9 @@ Podman:
 
 ```sh
 git pull --ff-only origin main
+podman machine start
 sh scripts/start.sh podman
 ```
-
-Если Podman VM остановлена, `start.sh` запустит её сам и дождётся готовности.
 
 `start.sh` выполняет четыре действия:
 
@@ -118,7 +117,7 @@ sh scripts/stop.sh podman
 ```
 
 Остановка не удаляет volumes, `.env` и `.tls`.
-Если Podman VM уже остановлена, команда завершается успешно без лишних ошибок.
+Podman VM можно остановить отдельно: `podman machine stop`.
 
 ## Логи
 

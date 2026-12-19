@@ -110,9 +110,7 @@ class StaticContractsTest(unittest.TestCase):
         for script in ("init_env.sh", "init_tls.sh", "keycloak-setup.sh"):
             self.assertIn(f"sh scripts/{script}", start)
         self.assertIn("COMPOSE_PROFILES=security-monitoring", start)
-        self.assertIn("podman machine start", start)
-        self.assertIn("retry 30 2 podman_ready", start)
-        self.assertIn('podman machine ssh -- test -r "$PWD"', start)
+        self.assertNotIn("podman machine", start)
         self.assertIn("compose up -d --build", start)
         self.assertIn("WAF/API не готовы", start)
         self.assertNotIn("down --remove-orphans", start)
