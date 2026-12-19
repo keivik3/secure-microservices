@@ -61,7 +61,8 @@ services:
       test: ["CMD-SHELL", "pg_isready -U app -d rail_repair"]
       interval: 2s
       timeout: 2s
-      retries: 30
+      retries: 90
+      start_period: 30s
     networks:
       - data-net
 
