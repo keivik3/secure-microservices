@@ -84,7 +84,6 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         logger.info("login ok: %s", request.username)
         return auth_pb2.TokenResponse(
             accessToken=token["access_token"],
-            refreshToken=token.get("refresh_token", ""),
             expiresIn=int(token.get("expires_in", 0)),
         )
 
@@ -118,7 +117,6 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             return _abort(context, grpc.StatusCode.INTERNAL, f"пользователь создан, но вход не удался: {e}")
         return auth_pb2.TokenResponse(
             accessToken=token["access_token"],
-            refreshToken=token.get("refresh_token", ""),
             expiresIn=int(token.get("expires_in", 0)),
         )
 
@@ -135,22 +133,6 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                      if keycloak_role in roles), "guest")
         logger.info("токен валиден, роль: %s", role)
         return auth_pb2.RoleResponse(role=role, authorized=role != "guest")
-
-    def RefreshToken(self, request, context):
-        if not request.refreshToken:
-            return _abort(context, grpc.StatusCode.INVALID_ARGUMENT, "refreshToken обязателен")
-        try:
-            token = openid.refresh_token(request.refreshToken)
-        except KeycloakAuthenticationError:
-            return _abort(context, grpc.StatusCode.UNAUTHENTICATED, "refresh-токен недействителен")
-        except KeycloakError as e:
-            return _abort(context, grpc.StatusCode.UNAVAILABLE, f"Keycloak недоступен: {e}")
-        logger.info("refresh ok")
-        return auth_pb2.TokenResponse(
-            accessToken=token["access_token"],
-            refreshToken=token.get("refresh_token", ""),
-            expiresIn=int(token.get("expires_in", 0)),
-        )
 
     def SetUserRole(self, request, context):
         if request.role not in APP_ROLES:

@@ -5,7 +5,7 @@ import warnings
 
 from proto.user import user_pb2 as proto_dot_user_dot_user__pb2
 
-GRPC_GENERATED_VERSION = '1.85.1'
+GRPC_GENERATED_VERSION = '1.80.0'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -25,7 +25,7 @@ if _version_not_supported:
     )
 
 
-class UserServiceStub:
+class UserServiceStub(object):
     """Missing associated documentation comment in .proto file."""
 
     def __init__(self, channel):
@@ -49,11 +49,6 @@ class UserServiceStub:
                 request_serializer=proto_dot_user_dot_user__pb2.TokenRequest.SerializeToString,
                 response_deserializer=proto_dot_user_dot_user__pb2.RoleResponse.FromString,
                 _registered_method=True)
-        self.RefreshUserToken = channel.unary_unary(
-                '/user.UserService/RefreshUserToken',
-                request_serializer=proto_dot_user_dot_user__pb2.RefreshUserTokenRequest.SerializeToString,
-                response_deserializer=proto_dot_user_dot_user__pb2.RefreshUserTokenResponse.FromString,
-                _registered_method=True)
         self.SetUserRole = channel.unary_unary(
                 '/user.UserService/SetUserRole',
                 request_serializer=proto_dot_user_dot_user__pb2.SetUserRoleRequest.SerializeToString,
@@ -61,7 +56,7 @@ class UserServiceStub:
                 _registered_method=True)
 
 
-class UserServiceServicer:
+class UserServiceServicer(object):
     """Missing associated documentation comment in .proto file."""
 
     def CreateUser(self, request, context):
@@ -77,12 +72,6 @@ class UserServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ValidateUser(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def RefreshUserToken(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -112,11 +101,6 @@ def add_UserServiceServicer_to_server(servicer, server):
                     request_deserializer=proto_dot_user_dot_user__pb2.TokenRequest.FromString,
                     response_serializer=proto_dot_user_dot_user__pb2.RoleResponse.SerializeToString,
             ),
-            'RefreshUserToken': grpc.unary_unary_rpc_method_handler(
-                    servicer.RefreshUserToken,
-                    request_deserializer=proto_dot_user_dot_user__pb2.RefreshUserTokenRequest.FromString,
-                    response_serializer=proto_dot_user_dot_user__pb2.RefreshUserTokenResponse.SerializeToString,
-            ),
             'SetUserRole': grpc.unary_unary_rpc_method_handler(
                     servicer.SetUserRole,
                     request_deserializer=proto_dot_user_dot_user__pb2.SetUserRoleRequest.FromString,
@@ -130,7 +114,7 @@ def add_UserServiceServicer_to_server(servicer, server):
 
 
  # This class is part of an EXPERIMENTAL API.
-class UserService:
+class UserService(object):
     """Missing associated documentation comment in .proto file."""
 
     @staticmethod
@@ -204,33 +188,6 @@ class UserService:
             '/user.UserService/ValidateUser',
             proto_dot_user_dot_user__pb2.TokenRequest.SerializeToString,
             proto_dot_user_dot_user__pb2.RoleResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def RefreshUserToken(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/user.UserService/RefreshUserToken',
-            proto_dot_user_dot_user__pb2.RefreshUserTokenRequest.SerializeToString,
-            proto_dot_user_dot_user__pb2.RefreshUserTokenResponse.FromString,
             options,
             channel_credentials,
             insecure,

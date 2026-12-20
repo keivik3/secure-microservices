@@ -215,7 +215,6 @@ def require_roles(*allowed_roles):
 def auth_json(response, role: str) -> dict:
     return {
         "access_token": response.accessToken,
-        "refresh_token": response.refreshToken,
         "expires_in": response.expiresIn,
         "role": role,
     }

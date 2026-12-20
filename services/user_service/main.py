@@ -56,7 +56,6 @@ class UserService(user_pb2_grpc.UserServiceServicer):
             id=0,
             accessToken=resp.accessToken,
             expiresIn=resp.expiresIn,
-            refreshToken=resp.refreshToken,
         )
 
     def LoginUser(self, request, context):
@@ -68,7 +67,6 @@ class UserService(user_pb2_grpc.UserServiceServicer):
         logger.info("login через auth-service: %s", request.username)
         return user_pb2.UserLoginResponse(
             accessToken=resp.accessToken,
-            refreshToken=resp.refreshToken,
             expiresIn=resp.expiresIn,
         )
 
@@ -77,16 +75,6 @@ class UserService(user_pb2_grpc.UserServiceServicer):
             accessToken=request.accessToken,
         ))
         return user_pb2.RoleResponse(role=resp.role)
-
-    def RefreshUserToken(self, request, context):
-        resp = self._auth.RefreshToken(auth_pb.RefreshTokenRequest(
-            refreshToken=request.refreshToken,
-        ))
-        return user_pb2.RefreshUserTokenResponse(
-            accessToken=resp.accessToken,
-            refreshToken=resp.refreshToken,
-            expiresIn=resp.expiresIn,
-        )
 
     def SetUserRole(self, request, context):
         response = self._auth.SetUserRole(auth_pb.SetUserRoleRequest(
