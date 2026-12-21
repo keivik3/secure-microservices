@@ -105,7 +105,11 @@ services:
   postgres-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
     environment:
-      DATA_SOURCE_NAME: host=postgres,postgres-standby dbname=rail_repair user=app password=${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh} target_session_attrs=read-write sslmode=verify-full sslrootcert=/run/data-tls/ca.crt
+      DATA_SOURCE_NAME: postgresql://postgres/rail_repair,postgresql://postgres-standby/rail_repair
+      PGUSER: app
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Run sh scripts/init_env.sh}
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/data-tls/ca.crt
     depends_on:
       postgres:
         condition: service_healthy
